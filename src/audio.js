@@ -1,0 +1,460 @@
+// Gritty, Realistic Combat-Footage Procedural Web Audio Engine
+// - Zero cartoon oscillators/lasers: built from filtered brown/pink noise, real impulse convolution reverb,
+//   analog soft-clipping microphone saturation, and authentic mechanical noise transients.
+class SoundEngine {
+  constructor() {
+    this.ctx = null;
+    this.master = null;
+    this.reverb = null;
+    this.shaper = null;
+    this.engineGain = null;
+    this.propOscs = [];
+    this.propLfo = null;
+    this.pinkBuf = null;
+    this.brownBuf = null;
+    this.whiteBuf = null;
+    this.muted = false;
+    this.lastHeartbeat = 0;
+  }
+
+  createSaturationCurve(amount = 18) {
+    const n = 512;
+    const curve = new Float32Array(n);
+    for (let i = 0; i < n; i++) {
+      const x = (i * 2) / n - 1;
+      curve[i] = ((3 + amount) * x * 20 * (Math.PI / 180)) / (Math.PI + amount * Math.abs(x));
+    }
+    return curve;
+  }
+
+  createUrbanImpulse(ctx, dur = 2.4, decay = 2.8) {
+    const len = Math.floor(ctx.sampleRate * dur);
+    const buf = ctx.createBuffer(2, len, ctx.sampleRate);
+    for (let ch = 0; ch < 2; ch++) {
+      const d = buf.getChannelData(ch);
+      for (let i = 0; i < len; i++) {
+        const t = i / len;
+        const env = Math.pow(1 - t, decay);
+        // Add subtle urban slapback reflections from Rize's hills & plaza walls
+        const slap = (i > ctx.sampleRate * 0.14 && i < ctx.sampleRate * 0.17) ? 1.55
+                   : (i > ctx.sampleRate * 0.36 && i < ctx.sampleRate * 0.39) ? 1.25 : 1.0;
+        d[i] = (Math.random() * 2 - 1) * env * slap * 0.45;
+      }
+    }
+    return buf;
+  }
+
+  unlock() {
+    if (this.ctx) {
+      if (this.ctx.state === 'suspended') this.ctx.resume().catch(() => {});
+      return;
+    }
+    const AC = window.AudioContext || window.webkitAudioContext;
+    if (!AC) return;
+    this.ctx = new AC();
+
+    // Master broadcast limiter chain: Dry + Open-Air Reverb -> Analog Mic Saturation -> Compressor
+    this.master = this.ctx.createGain();
+    this.master.gain.value = 0.62;
+
+    this.shaper = this.ctx.createWaveShaper();
+    this.shaper.curve = this.createSaturationCurve(14);
+    this.shaper.oversample = '2x';
+
+    const comp = this.ctx.createDynamicsCompressor();
+    comp.threshold.value = -12;
+    comp.knee.value = 12;
+    comp.ratio.value = 5;
+    comp.attack.value = 0.004;
+    comp.release.value = 0.18;
+
+    this.reverb = this.ctx.createConvolver();
+    this.reverb.buffer = this.createUrbanImpulse(this.ctx, 1.25, 3.0);
+    this.reverbGain = this.ctx.createGain();
+    this.reverbGain.gain.value = 0.28;
+
+    this.master.connect(this.shaper);
+    this.master.connect(this.reverb);
+    this.reverb.connect(this.reverbGain);
+    this.reverbGain.connect(this.shaper);
+    this.shaper.connect(comp);
+    comp.connect(this.ctx.destination);
+
+    // Pre-generate 3s White, Pink & Brown noise buffers
+    const sr = this.ctx.sampleRate;
+    const len = Math.floor(sr * 3.0);
+    this.whiteBuf = this.ctx.createBuffer(1, len, sr);
+    this.pinkBuf = this.ctx.createBuffer(1, len, sr);
+    this.brownBuf = this.ctx.createBuffer(1, len, sr);
+    const wd = this.whiteBuf.getChannelData(0);
+    const pd = this.pinkBuf.getChannelData(0);
+    const bd = this.brownBuf.getChannelData(0);
+    let b0 = 0, b1 = 0, b2 = 0, lastB = 0;
+    for (let i = 0; i < len; i++) {
+      const w = Math.random() * 2 - 1;
+      wd[i] = w;
+      b0 = 0.997 * b0 + w * 0.029;
+      b1 = 0.985 * b1 + w * 0.032;
+      b2 = 0.950 * b2 + w * 0.048;
+      pd[i] = Math.max(-1, Math.min(1, (b0 + b1 + b2 + w * 0.14) * 1.6));
+      lastB = (lastB + 0.022 * w) / 1.022;
+      bd[i] = Math.max(-1, Math.min(1, lastB * 3.6));
+    }
+
+    // Authentic low-rumbling C-130 Hercules 4x T56 turboprop airflow (NO buzzy synth sawtooth!)
+    this.engineGain = this.ctx.createGain();
+    this.engineGain.gain.value = 0.0;
+
+    const engLP = this.ctx.createBiquadFilter();
+    engLP.type = 'lowpass';
+    engLP.frequency.value = 210;
+    engLP.Q.value = 0.7;
+
+    const brownLoop = this.ctx.createBufferSource();
+    brownLoop.buffer = this.brownBuf;
+    brownLoop.loop = true;
+    const airG = this.ctx.createGain();
+    airG.gain.value = 0.75;
+    brownLoop.connect(airG);
+    airG.connect(engLP);
+    brownLoop.start();
+
+    // Subtle deep warm turbine hum underneath airflow
+    this.propOscs = [];
+    [51.2, 52.1, 102.4].forEach((f, idx) => {
+      const o = this.ctx.createOscillator();
+      o.type = idx < 2 ? 'triangle' : 'sine';
+      o.frequency.value = f;
+      const g = this.ctx.createGain();
+      g.gain.value = idx < 2 ? 0.11 : 0.05;
+      o.connect(g);
+      g.connect(engLP);
+      o.start();
+      this.propOscs.push({ osc: o, base: f });
+    });
+
+    const beatGain = this.ctx.createGain();
+    beatGain.gain.value = 0.85;
+    this.propLfo = this.ctx.createOscillator();
+    this.propLfo.type = 'sine';
+    this.propLfo.frequency.value = 4.4;
+    const lfoD = this.ctx.createGain();
+    lfoD.gain.value = 0.18;
+    this.propLfo.connect(lfoD);
+    lfoD.connect(beatGain.gain);
+    this.propLfo.start();
+
+    engLP.connect(beatGain);
+    beatGain.connect(this.engineGain);
+    this.engineGain.connect(this.master);
+  }
+
+  setMuted(m) {
+    this.muted = m;
+    if (this.master) this.master.gain.value = m ? 0 : 0.62;
+  }
+
+  setEngineLevel(level) {
+    if (!this.engineGain || !this.ctx) return;
+    const c = Math.max(0, Math.min(1, level));
+    const t = this.ctx.currentTime;
+    this.engineGain.gain.setTargetAtTime(c * 0.34, t, 0.25);
+    for (const p of this.propOscs) {
+      p.osc.frequency.setTargetAtTime(p.base * (0.94 + c * 0.12), t, 0.25);
+    }
+    this.propLfo.frequency.setTargetAtTime(3.6 + c * 1.9, t, 0.25);
+  }
+
+  // Raw, non-cartoony 30mm GAU-23/A autocannon: crisp supersonic muzzle crack + tight chest punch!
+  play30mm() {
+    if (!this.ctx || this.muted || !this.pinkBuf) return;
+    const t = this.ctx.currentTime;
+
+    // 1. Sharp ballistic crack (short white noise transient)
+    const crack = this.ctx.createBufferSource();
+    crack.buffer = this.whiteBuf;
+    const hp = this.ctx.createBiquadFilter();
+    hp.type = 'highpass';
+    hp.frequency.value = 650;
+    const lp = this.ctx.createBiquadFilter();
+    lp.type = 'lowpass';
+    lp.frequency.setValueAtTime(3600, t);
+    lp.frequency.exponentialRampToValueAtTime(520, t + 0.065);
+    const cg = this.ctx.createGain();
+    cg.gain.setValueAtTime(0.42, t);
+    cg.gain.exponentialRampToValueAtTime(0.001, t + 0.075);
+    crack.connect(hp); hp.connect(lp); lp.connect(cg); cg.connect(this.master);
+    crack.start(t, Math.random() * 1.2, 0.08);
+
+    // 2. Heavy cannon body thud (low-passed brown noise — ZERO musical tone!)
+    const body = this.ctx.createBufferSource();
+    body.buffer = this.brownBuf;
+    const blp = this.ctx.createBiquadFilter();
+    blp.type = 'lowpass';
+    blp.frequency.setValueAtTime(280, t);
+    blp.frequency.exponentialRampToValueAtTime(65, t + 0.12);
+    const bg = this.ctx.createGain();
+    bg.gain.setValueAtTime(0.68, t);
+    bg.gain.exponentialRampToValueAtTime(0.001, t + 0.13);
+    body.connect(blp); blp.connect(bg); bg.connect(this.master);
+    body.start(t, Math.random() * 1.2, 0.14);
+  }
+
+  // Raw, real-world M102 105mm Howitzer: massive filtered concussive boom + heavy bolt clank!
+  play105mm() {
+    if (!this.ctx || this.muted || !this.brownBuf) return;
+    const t = this.ctx.currentTime;
+
+    // 1. Sub-pressure shockwave punch (brown noise burst < 170Hz — feels like real footage mic clip!)
+    const boom = this.ctx.createBufferSource();
+    boom.buffer = this.brownBuf;
+    const lp1 = this.ctx.createBiquadFilter();
+    lp1.type = 'lowpass';
+    lp1.frequency.setValueAtTime(220, t);
+    lp1.frequency.exponentialRampToValueAtTime(38, t + 0.65);
+    const g1 = this.ctx.createGain();
+    g1.gain.setValueAtTime(1.15, t);
+    g1.gain.exponentialRampToValueAtTime(0.001, t + 0.72);
+    boom.connect(lp1); lp1.connect(g1); g1.connect(this.master);
+    boom.start(t, Math.random() * 0.8, 0.75);
+
+    // 2. Crisp concussive muzzle snap
+    const snap = this.ctx.createBufferSource();
+    snap.buffer = this.whiteBuf;
+    const sbp = this.ctx.createBiquadFilter();
+    sbp.type = 'bandpass';
+    sbp.frequency.setValueAtTime(1450, t);
+    sbp.frequency.exponentialRampToValueAtTime(240, t + 0.22);
+    sbp.Q.value = 0.75;
+    const sg = this.ctx.createGain();
+    sg.gain.setValueAtTime(0.68, t);
+    sg.gain.exponentialRampToValueAtTime(0.001, t + 0.25);
+    snap.connect(sbp); sbp.connect(sg); sg.connect(this.master);
+    snap.start(t, Math.random() * 1.0, 0.26);
+
+    // 3. Natural air-rush Doppler tail (filtered pink noise, NO cartoon sine screech!)
+    const rush = this.ctx.createBufferSource();
+    rush.buffer = this.pinkBuf;
+    const rbp = this.ctx.createBiquadFilter();
+    rbp.type = 'bandpass';
+    rbp.frequency.setValueAtTime(1350, t + 0.06);
+    rbp.frequency.exponentialRampToValueAtTime(260, t + 0.78);
+    rbp.Q.value = 2.6;
+    const rg = this.ctx.createGain();
+    rg.gain.setValueAtTime(0.001, t + 0.06);
+    rg.gain.linearRampToValueAtTime(0.18, t + 0.20);
+    rg.gain.exponentialRampToValueAtTime(0.001, t + 0.85);
+    rush.connect(rbp); rbp.connect(rg); rg.connect(this.master);
+    rush.start(t + 0.06, Math.random() * 0.8, 0.88);
+
+    // 4. Realistic metallic breech block reload clicks (tight filtered noise bursts — NOT oscillators!)
+    [0.95, 1.08, 1.16].forEach((delay, idx) => {
+      const ck = this.ctx.createBufferSource();
+      ck.buffer = this.whiteBuf;
+      const cbp = this.ctx.createBiquadFilter();
+      cbp.type = 'bandpass';
+      cbp.frequency.value = idx === 1 ? 1850 : 980;
+      cbp.Q.value = 3.2;
+      const cg = this.ctx.createGain();
+      cg.gain.setValueAtTime(idx === 1 ? 0.14 : 0.09, t + delay);
+      cg.gain.exponentialRampToValueAtTime(0.001, t + delay + 0.045);
+      ck.connect(cbp); cbp.connect(cg); cg.connect(this.master);
+      ck.start(t + delay, Math.random(), 0.055);
+    });
+  }
+
+  // Incoming air-tearing shell rush for survivors (filtered noise, NO cartoon whistle!)
+  playShellWhistle(dur = 0.42, heavy = true) {
+    if (!this.ctx || this.muted || !this.pinkBuf) return;
+    const t = this.ctx.currentTime;
+    const s = this.ctx.createBufferSource();
+    s.buffer = this.pinkBuf;
+    const bp = this.ctx.createBiquadFilter();
+    bp.type = 'bandpass';
+    bp.frequency.setValueAtTime(heavy ? 1280 : 1850, t);
+    bp.frequency.exponentialRampToValueAtTime(heavy ? 240 : 480, t + dur);
+    bp.Q.value = 3.0;
+    const g = this.ctx.createGain();
+    g.gain.setValueAtTime(0.001, t);
+    g.gain.linearRampToValueAtTime(heavy ? 0.24 : 0.10, t + dur * 0.78);
+    g.gain.exponentialRampToValueAtTime(0.001, t + dur);
+    s.connect(bp); bp.connect(g); g.connect(this.master);
+    s.start(t, Math.random(), dur + 0.04);
+  }
+
+  // Realistic urban blast detonation: pressure crack + rolling thunder + granular rock/glass debris!
+  playExplosion(power = 1.0) {
+    if (!this.ctx || this.muted || !this.brownBuf) return;
+    const t = this.ctx.currentTime;
+    const dur = 0.75 + power * 1.15;
+
+    // 1. Instant overpressure crack
+    const crack = this.ctx.createBufferSource();
+    crack.buffer = this.whiteBuf;
+    const clp = this.ctx.createBiquadFilter();
+    clp.type = 'lowpass';
+    clp.frequency.setValueAtTime(3200, t);
+    clp.frequency.exponentialRampToValueAtTime(280, t + 0.12);
+    const cg = this.ctx.createGain();
+    cg.gain.setValueAtTime(Math.min(0.9, 0.50 * power), t);
+    cg.gain.exponentialRampToValueAtTime(0.001, t + 0.14);
+    crack.connect(clp); clp.connect(cg); cg.connect(this.master);
+    crack.start(t, Math.random(), 0.16);
+
+    // 2. Deep rolling ground shock thunder
+    const thunder = this.ctx.createBufferSource();
+    thunder.buffer = this.brownBuf;
+    const tlp = this.ctx.createBiquadFilter();
+    tlp.type = 'lowpass';
+    tlp.frequency.setValueAtTime(340 * (0.7 + power * 0.3), t);
+    tlp.frequency.exponentialRampToValueAtTime(32, t + dur);
+    const tg = this.ctx.createGain();
+    tg.gain.setValueAtTime(Math.min(1.2, 0.72 * power), t);
+    tg.gain.exponentialRampToValueAtTime(0.001, t + dur);
+    thunder.connect(tlp); tlp.connect(tg); tg.connect(this.master);
+    thunder.start(t, Math.random() * 0.8, dur + 0.05);
+
+    // 3. Organic granular falling bricks, glass & concrete dust rain (capped at 4 for crisp 60 FPS!)
+    if (power > 0.7) {
+      const burstCount = Math.min(4, Math.floor(power * 3));
+      for (let i = 0; i < burstCount; i++) {
+        const dtOff = 0.18 + Math.random() * 1.45;
+        const db = this.ctx.createBufferSource();
+        db.buffer = this.whiteBuf;
+        const dbp = this.ctx.createBiquadFilter();
+        dbp.type = 'bandpass';
+        dbp.frequency.value = 600 + Math.random() * 2400;
+        dbp.Q.value = 2.0;
+        const dg = this.ctx.createGain();
+        const peak = 0.045 + Math.random() * 0.065;
+        dg.gain.setValueAtTime(peak, t + dtOff);
+        dg.gain.exponentialRampToValueAtTime(0.001, t + dtOff + 0.04 + Math.random() * 0.09);
+        db.connect(dbp); dbp.connect(dg); dg.connect(this.master);
+        db.start(t + dtOff, Math.random(), 0.14);
+      }
+    }
+  }
+
+  playTinnitus(intensity = 0.5) {
+    if (!this.ctx || this.muted) return;
+    const t = this.ctx.currentTime;
+    const o = this.ctx.createOscillator();
+    const g = this.ctx.createGain();
+    o.type = 'sine'; o.frequency.value = 3400;
+    g.gain.setValueAtTime(0.001, t);
+    g.gain.linearRampToValueAtTime(0.042 * Math.min(1, intensity), t + 0.08);
+    g.gain.exponentialRampToValueAtTime(0.0008, t + 2.0);
+    o.connect(g); g.connect(this.master);
+    o.start(t); o.stop(t + 2.1);
+  }
+
+  playHeartbeat(intensity = 0.5) {
+    if (!this.ctx || this.muted || intensity < 0.22) return;
+    const now = this.ctx.currentTime;
+    const interval = 0.95 - intensity * 0.42;
+    if (now - this.lastHeartbeat < interval) return;
+    this.lastHeartbeat = now;
+    [0, 0.18].forEach((offset, i) => {
+      const s = this.ctx.createBufferSource();
+      s.buffer = this.brownBuf;
+      const lp = this.ctx.createBiquadFilter();
+      lp.type = 'lowpass'; lp.frequency.value = i === 0 ? 95 : 75;
+      const g = this.ctx.createGain();
+      g.gain.setValueAtTime((i === 0 ? 0.55 : 0.36) * intensity, now + offset);
+      g.gain.exponentialRampToValueAtTime(0.001, now + offset + 0.13);
+      s.connect(lp); lp.connect(g); g.connect(this.master);
+      s.start(now + offset, Math.random(), 0.14);
+    });
+  }
+
+  playRoleSting() {
+    if (!this.ctx || this.muted || !this.brownBuf) return;
+    const t = this.ctx.currentTime;
+    const s = this.ctx.createBufferSource();
+    s.buffer = this.brownBuf;
+    const lp = this.ctx.createBiquadFilter();
+    lp.type = 'lowpass'; lp.frequency.setValueAtTime(420, t); lp.frequency.exponentialRampToValueAtTime(85, t + 1.4);
+    const g = this.ctx.createGain();
+    g.gain.setValueAtTime(0.45, t); g.gain.exponentialRampToValueAtTime(0.001, t + 1.5);
+    s.connect(lp); lp.connect(g); g.connect(this.master);
+    s.start(t, 0, 1.55);
+  }
+
+  playKillConfirm() {
+    if (!this.ctx || this.muted || !this.whiteBuf) return;
+    const t = this.ctx.currentTime;
+    // Crisp tactical radio pip
+    const o = this.ctx.createOscillator();
+    const g = this.ctx.createGain();
+    o.type = 'sine'; o.frequency.value = 1120;
+    g.gain.setValueAtTime(0.001, t);
+    g.gain.linearRampToValueAtTime(0.11, t + 0.008);
+    g.gain.exponentialRampToValueAtTime(0.001, t + 0.09);
+    o.connect(g); g.connect(this.master);
+    o.start(t); o.stop(t + 0.10);
+  }
+
+  playDamageHit() {
+    if (!this.ctx || this.muted || !this.brownBuf) return;
+    const t = this.ctx.currentTime;
+    const s = this.ctx.createBufferSource();
+    s.buffer = this.brownBuf;
+    const lp = this.ctx.createBiquadFilter();
+    lp.type = 'lowpass'; lp.frequency.value = 180;
+    const g = this.ctx.createGain();
+    g.gain.setValueAtTime(0.55, t); g.gain.exponentialRampToValueAtTime(0.001, t + 0.16);
+    s.connect(lp); lp.connect(g); g.connect(this.master);
+    s.start(t, Math.random(), 0.18);
+  }
+
+  playClick() {
+    if (!this.ctx || this.muted || !this.whiteBuf) return;
+    const t = this.ctx.currentTime;
+    const s = this.ctx.createBufferSource();
+    s.buffer = this.whiteBuf;
+    const bp = this.ctx.createBiquadFilter();
+    bp.type = 'bandpass'; bp.frequency.value = 1600; bp.Q.value = 2.5;
+    const g = this.ctx.createGain();
+    g.gain.setValueAtTime(0.08, t); g.gain.exponentialRampToValueAtTime(0.001, t + 0.03);
+    s.connect(bp); bp.connect(g); g.connect(this.master);
+    s.start(t, Math.random(), 0.035);
+  }
+
+  // Subtle realistic granite/asphalt footstep synced to survivor stride
+  playFootstep(sprint = false, crouch = false) {
+    if (!this.ctx || this.muted || !this.pinkBuf) return;
+    const t = this.ctx.currentTime;
+    const s = this.ctx.createBufferSource();
+    s.buffer = this.pinkBuf;
+    const bp = this.ctx.createBiquadFilter();
+    bp.type = 'bandpass';
+    bp.frequency.value = 340 + Math.random() * 140;
+    bp.Q.value = 1.4;
+    const g = this.ctx.createGain();
+    const vol = crouch ? 0.025 : (sprint ? 0.085 : 0.052);
+    g.gain.setValueAtTime(vol, t);
+    g.gain.exponentialRampToValueAtTime(0.001, t + 0.055);
+    s.connect(bp); bp.connect(g); g.connect(this.master);
+    s.start(t, Math.random() * 1.5, 0.065);
+  }
+
+  // Deep rolling structural building collapse rumble
+  playBuildingCollapse() {
+    if (!this.ctx || this.muted || !this.brownBuf) return;
+    const t = this.ctx.currentTime;
+    const s = this.ctx.createBufferSource();
+    s.buffer = this.brownBuf;
+    const lp = this.ctx.createBiquadFilter();
+    lp.type = 'lowpass';
+    lp.frequency.setValueAtTime(190, t);
+    lp.frequency.exponentialRampToValueAtTime(42, t + 1.85);
+    const g = this.ctx.createGain();
+    g.gain.setValueAtTime(0.001, t);
+    g.gain.linearRampToValueAtTime(0.88, t + 0.14);
+    g.gain.exponentialRampToValueAtTime(0.001, t + 1.95);
+    s.connect(lp); lp.connect(g); g.connect(this.master);
+    s.start(t, Math.random() * 0.5, 2.0);
+  }
+}
+
+export const sfx = new SoundEngine();

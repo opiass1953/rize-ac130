@@ -1,0 +1,17 @@
+{
+  "name": "rize-ac130",
+  "version": "1.0.0",
+  "description": "Rize AC-130 Avı — 3D Multiplayer Browser Game + Authoritative Socket.IO Server",
+  "main": "server/server.js",
+  "scripts": {
+    "start": "node server/server.js"
+  },
+  "dependencies": {
+    "cors": "^2.8.5",
+    "express": "^4.19.2",
+    "socket.io": "^4.7.5"
+  },
+  "engines": {
+    "node": ">=18"
+  }
+}

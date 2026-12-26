@@ -1,0 +1,716 @@
+import * as THREE from 'three';
+
+/**
+ * Shared GLSL noise & atmospheric scattering + raymarched volumetric cloud code.
+ * Reused across BOTH the skybox dome and the ocean surface reflection so clouds
+ * and sun scattering reflect cohesively on the Black Sea.
+ */
+const ATMOSPHERE_GLSL = /* glsl */ `
+  float hash21(vec2 p) {
+    p = fract(p * vec2(123.34, 456.21));
+    p += dot(p, p + 45.32);
+    return fract(p.x * p.y);
+  }
+
+  float hash31(vec3 p) {
+    p = fract(p * 0.1031);
+    p += dot(p, p.zyx + 31.32);
+    return fract((p.x + p.y) * p.z);
+  }
+
+  float noise2(vec2 p) {
+    vec2 i = floor(p);
+    vec2 f = fract(p);
+    vec2 u = f * f * (3.0 - 2.0 * f);
+    return mix(
+      mix(hash21(i + vec2(0.0, 0.0)), hash21(i + vec2(1.0, 0.0)), u.x),
+      mix(hash21(i + vec2(0.0, 1.0)), hash21(i + vec2(1.0, 1.0)), u.x),
+      u.y
+    );
+  }
+
+  float noise3(vec3 p) {
+    vec3 i = floor(p);
+    vec3 f = fract(p);
+    vec3 u = f * f * (3.0 - 2.0 * f);
+    return mix(
+      mix(
+        mix(hash31(i + vec3(0,0,0)), hash31(i + vec3(1,0,0)), u.x),
+        mix(hash31(i + vec3(0,1,0)), hash31(i + vec3(1,1,0)), u.x),
+        u.y
+      ),
+      mix(
+        mix(hash31(i + vec3(0,0,1)), hash31(i + vec3(1,0,1)), u.x),
+        mix(hash31(i + vec3(0,1,1)), hash31(i + vec3(1,1,1)), u.x),
+        u.y
+      ),
+      u.z
+    );
+  }
+
+  const mat2 ROT2 = mat2(0.80, 0.60, -0.60, 0.80);
+
+  float fbm2(vec2 p) {
+    float v = 0.0;
+    float a = 0.5;
+    for (int i = 0; i < 5; i++) {
+      v += a * noise2(p);
+      p = ROT2 * p * 2.03 + vec2(17.1, 31.7);
+      a *= 0.5;
+    }
+    return v;
+  }
+
+  float fbm3(vec3 p) {
+    float v = 0.0;
+    float a = 0.55;
+    for (int i = 0; i < 3; i++) {
+      v += a * noise3(p);
+      p = p * 2.09 + vec3(13.7, 7.3, 19.1);
+      a *= 0.47;
+    }
+    return v;
+  }
+
+  float hgPhase(float cosTheta, float g) {
+    float g2 = g * g;
+    return (1.0 - g2) / (4.0 * 3.14159265 * pow(max(0.001, 1.0 + g2 - 2.0 * g * cosTheta), 1.5));
+  }
+
+  // Physically-inspired Rayleigh + Mie atmospheric gradient (vivid noon blues, rich golden sunset)
+  vec3 computeAtmosphere(vec3 dir, vec3 sunDir) {
+    vec3 d = normalize(dir);
+    vec3 s = normalize(sunDir);
+    float y = max(d.y, 0.0);
+    float sunElev = clamp(s.y, -0.05, 1.0);
+    float dusk = smoothstep(0.46, 0.06, sunElev);
+
+    // Rayleigh zenith to horizon gradient
+    vec3 zenithDay = vec3(0.055, 0.24, 0.68);
+    vec3 zenithDusk = vec3(0.04, 0.085, 0.29);
+    vec3 horizonDay = vec3(0.50, 0.72, 0.92);
+    vec3 horizonDusk = vec3(1.08, 0.44, 0.18);
+    vec3 horizonOpposite = mix(vec3(0.56, 0.76, 0.92), vec3(0.22, 0.24, 0.44), dusk);
+
+    float cosSun = dot(d, s);
+    float sunAzimuthMix = clamp(cosSun * 0.5 + 0.5, 0.0, 1.0);
+    vec3 horizonCol = mix(horizonOpposite, mix(horizonDay, horizonDusk, dusk), pow(sunAzimuthMix, 1.4));
+    vec3 zenithCol = mix(zenithDay, zenithDusk, dusk);
+
+    // Optical air-mass falloff
+    float horizonFactor = pow(1.0 - y, mix(2.5, 3.8, dusk));
+    vec3 col = mix(zenithCol, horizonCol, horizonFactor);
+
+    // Subtle twilight violet-rose belt opposite the sun
+    float ozoneBand = exp(-abs(d.y - 0.07) * 11.0) * dusk * (1.0 - pow(sunAzimuthMix, 1.8)) * 0.30;
+    col = mix(col, vec3(0.68, 0.38, 0.52), ozoneBand);
+
+    // Mie forward scattering aureole around sun
+    float mie = hgPhase(cosSun, 0.80);
+    float mieBroad = pow(max(cosSun, 0.0), 5.5);
+    vec3 sunCol = mix(vec3(1.0, 0.95, 0.86), vec3(1.18, 0.48, 0.16), dusk);
+    col += sunCol * mie * mix(0.20, 0.58, dusk) * (0.35 + 0.65 * horizonFactor);
+    col += sunCol * mieBroad * mix(0.08, 0.34, dusk);
+
+    // Crisp sun disc
+    float disc = smoothstep(0.99935, 0.99974, cosSun);
+    float corona = pow(max(cosSun, 0.0), 340.0) * 1.4;
+    col += sunCol * (disc * 14.0 + corona);
+
+    return col;
+  }
+
+  // Sculpted cumulus cloud density with distinct weather clusters & open blue sky gaps
+  float cloudDensity(vec3 p, float heightFrac, float coverage, float time) {
+    vec3 wind = vec3(time * 0.06, 0.0, time * 0.025);
+    vec3 q = p * 0.00058 + wind;
+
+    // Large synoptic weather mask creates distinct cumulus banks with clear blue sky between them
+    float weather = smoothstep(0.30, 0.78, fbm2(q.xz * 0.56 + vec2(4.2, -1.7)));
+    float baseShape = fbm3(q * vec3(1.25, 0.95, 1.25));
+
+    // Crisp flat cloud base, tall billowing cauliflower top
+    float bottom = smoothstep(0.0, 0.15, heightFrac);
+    float top = smoothstep(1.0, 0.28, heightFrac);
+    float profile = bottom * top;
+
+    float threshold = mix(0.84, 0.30, clamp(coverage, 0.0, 1.0));
+    float d = baseShape * 0.78 + weather * 0.56 - threshold;
+    d = d * profile;
+    if (d <= 0.0) return 0.0;
+
+    // Edge erosion detail only inside active cloud volume (saves huge GPU time!)
+    float detail = noise3(q * 3.8 - wind * 1.4);
+    d -= (1.0 - detail) * 0.17 * (0.35 + 0.65 * heightFrac);
+    return clamp(d * 3.1, 0.0, 1.0);
+  }
+
+  // High-altitude thin cirrus wisps
+  float cirrusDensity(vec2 uv, float time) {
+    vec2 p = uv * 1.2 + vec2(time * 0.02, -time * 0.01);
+    float w = fbm2(p * 1.4);
+    vec2 warp = p + vec2(w * 0.45, -w * 0.35);
+    float streak = fbm2(warp * vec2(4.0, 1.3));
+    return smoothstep(0.56, 0.84, streak) * 0.30;
+  }
+
+  // Fast cloud sample for cohesive ocean reflections
+  vec3 sampleFastClouds(vec3 dir, vec3 sunDir, float coverage, float time, vec3 baseSky) {
+    if (dir.y <= 0.02 || coverage < 0.02) return baseSky;
+    vec3 s = normalize(sunDir);
+    float dusk = smoothstep(0.46, 0.06, clamp(s.y, -0.05, 1.0));
+    float dist = 1650.0 / (dir.y + 0.11);
+    vec3 p = dir * dist;
+    float d = cloudDensity(p, 0.45, coverage, time);
+    if (d < 0.01) return baseSky;
+
+    float dSun = cloudDensity(p + s * 380.0, 0.64, coverage, time);
+    float lit = exp(-dSun * 2.5);
+    float cosTheta = dot(dir, s);
+    float silver = hgPhase(cosTheta, 0.68) * 0.55;
+
+    vec3 sunTint = mix(vec3(1.16, 1.12, 1.04), vec3(1.42, 0.62, 0.28), dusk);
+    vec3 shadowTint = mix(vec3(0.32, 0.42, 0.58), vec3(0.22, 0.19, 0.34), dusk);
+    vec3 cloudCol = mix(shadowTint, sunTint * (1.0 + silver * (1.0 - d)), clamp(lit * 1.2, 0.0, 1.0));
+    float fade = smoothstep(0.02, 0.16, dir.y);
+    return mix(baseSky, cloudCol, clamp(d * 1.1, 0.0, 0.88) * fade);
+  }
+`;
+
+export function createSkyMaterial() {
+  return new THREE.ShaderMaterial({
+    side: THREE.BackSide,
+    depthWrite: false,
+    uniforms: {
+      uTime: { value: 0 },
+      uSunDir: { value: new THREE.Vector3(0.4, 0.65, -0.45).normalize() },
+      uCoverage: { value: 0.52 },
+      uQuality: { value: 1.0 },
+    },
+    vertexShader: /* glsl */ `
+      varying vec3 vWorldDir;
+      void main() {
+        vWorldDir = position;
+        gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.0);
+      }
+    `,
+    fragmentShader: /* glsl */ `
+      precision highp float;
+      uniform float uTime;
+      uniform vec3 uSunDir;
+      uniform float uCoverage;
+      uniform float uQuality;
+      varying vec3 vWorldDir;
+
+      ${ATMOSPHERE_GLSL}
+
+      void main() {
+        vec3 dir = normalize(vWorldDir);
+        vec3 s = normalize(uSunDir);
+        float sunElev = clamp(s.y, -0.05, 1.0);
+        float dusk = smoothstep(0.42, 0.04, sunElev);
+
+        // Below horizon mirror slightly darkened haze so skybox/IBL has no hard seam
+        vec3 skyDir = dir.y < 0.0 ? normalize(vec3(dir.x, -dir.y * 0.25, dir.z)) : dir;
+        vec3 skyCol = computeAtmosphere(skyDir, s);
+        if (dir.y < 0.0) {
+          vec3 seaFloor = mix(vec3(0.05, 0.14, 0.22), vec3(0.08, 0.10, 0.16), dusk);
+          skyCol = mix(skyCol * 0.72, seaFloor, smoothstep(0.0, -0.35, dir.y));
+        }
+
+        // Volumetric clouds only above horizon
+        if (dir.y > 0.015 && uCoverage > 0.01) {
+          // High-altitude cirrus wisps first (behind cumulus)
+          vec2 cUv = dir.xz / (dir.y + 0.18);
+          float ci = cirrusDensity(cUv, uTime) * smoothstep(0.015, 0.22, dir.y);
+          vec3 ciCol = mix(vec3(0.96, 0.98, 1.0), vec3(1.0, 0.68, 0.44), dusk);
+          skyCol = mix(skyCol, ciCol, ci * (0.45 + 0.55 * uCoverage));
+
+          // Raymarch spherical volumetric cloud slab
+          // Planet center at (0, -R, 0), cloud shell from R + hMin to R + hMax
+          const float R = 36000.0;
+          const float H_MIN = 1400.0;
+          const float H_MAX = 3600.0;
+          float rIn = R + H_MIN;
+          float rOut = R + H_MAX;
+
+          float b = R * dir.y;
+          float tMin = -b + sqrt(max(0.0, b * b + (rIn * rIn - R * R)));
+          float tMax = -b + sqrt(max(0.0, b * b + (rOut * rOut - R * R)));
+
+          // Cap max ray distance for crisp horizon fade without wasting steps
+          float rayLen = min(tMax - tMin, 9000.0);
+          int steps = uQuality > 0.5 ? 12 : 8;
+          float dt = rayLen / float(steps);
+
+          // Tiny jitter to eliminate banding
+          float jitter = hash21(gl_FragCoord.xy * 0.73 + fract(uTime) * 10.0);
+          float t = tMin + dt * jitter;
+
+          float cosTheta = dot(dir, s);
+          float phase = mix(hgPhase(cosTheta, -0.22), hgPhase(cosTheta, 0.74), 0.74);
+          float powderBoost = 0.55 + 0.45 * max(cosTheta, 0.0);
+
+          vec3 sunCol = mix(vec3(1.22, 1.16, 1.06), vec3(1.58, 0.62, 0.24), dusk);
+          vec3 ambientTop = mix(vec3(0.56, 0.74, 0.96), vec3(0.42, 0.33, 0.50), dusk);
+          vec3 ambientBot = mix(vec3(0.21, 0.29, 0.44), vec3(0.14, 0.13, 0.26), dusk);
+
+          vec3 accLight = vec3(0.0);
+          float transmittance = 1.0;
+
+          int lightSteps = uQuality > 0.5 ? 3 : 2;
+          for (int i = 0; i < 16; i++) {
+            if (i >= steps || transmittance < 0.03) break;
+            vec3 pos = dir * t;
+            float rPos = length(pos + vec3(0.0, R, 0.0));
+            float hFrac = clamp((rPos - rIn) / (H_MAX - H_MIN), 0.0, 1.0);
+
+            float d = cloudDensity(pos, hFrac, uCoverage, uTime);
+            if (d > 0.008) {
+              // Directional light march toward sun for sculptural volumetric self-shadowing
+              float lightOD = 0.0;
+              float lStep = 480.0;
+              for (int j = 1; j <= 3; j++) {
+                if (j > lightSteps) break;
+                vec3 lp = pos + s * (float(j) * lStep);
+                float lr = length(lp + vec3(0.0, R, 0.0));
+                float lh = clamp((lr - rIn) / (H_MAX - H_MIN), 0.0, 1.0);
+                lightOD += cloudDensity(lp, lh, uCoverage, uTime) * 0.78;
+              }
+              // Beer-Powder attenuation for crisp silver linings and deep undersides
+              float beer = exp(-lightOD * 2.05);
+              float powder = 1.0 - exp(-d * 4.2);
+              float directLight = mix(beer, beer * (0.45 + 1.35 * powder * powderBoost), 0.70);
+
+              float multiScatter = exp(-lightOD * 0.48) * 0.26;
+              vec3 directCol = sunCol * (directLight * (0.85 + 1.4 * phase) + multiScatter);
+              vec3 ambCol = mix(ambientBot, ambientTop, smoothstep(0.0, 0.78, hFrac));
+              ambCol += vec3(0.38, 0.14, 0.05) * dusk * (1.0 - hFrac);
+
+              vec3 sampleCol = directCol + ambCol;
+              float sigma = d * dt * 0.0021;
+              float stepTrans = exp(-sigma);
+              accLight += transmittance * sampleCol * (1.0 - stepTrans);
+              transmittance *= stepTrans;
+            }
+            t += dt;
+          }
+
+          // Blend clouds gracefully into atmospheric horizon haze
+          float cloudFade = smoothstep(0.015, 0.14, dir.y);
+          float distFade = exp(-max(0.0, tMin - 3800.0) * 0.000085);
+          float finalAlpha = (1.0 - transmittance) * cloudFade * distFade;
+          vec3 hazeCol = computeAtmosphere(normalize(vec3(dir.x, max(dir.y, 0.04), dir.z)), s);
+          vec3 cloudFinal = accLight / max(0.001, 1.0 - transmittance);
+          cloudFinal = mix(hazeCol, cloudFinal, distFade);
+
+          skyCol = mix(skyCol, cloudFinal, clamp(finalAlpha, 0.0, 1.0));
+        }
+
+        gl_FragColor = vec4(skyCol, 1.0);
+      }
+    `,
+  });
+}
+
+/**
+ * Realistic Karadeniz (Black Sea) ocean shader:
+ * - Multi-octave rotated Gerstner swells + crisp micro-ripples
+ * - Real shoreline depth & animated coastal surf foam from baked offscreen height map
+ * - Subsurface scattering through wave crests when backlit by the sun
+ * - Exact shared sky + cloud Fresnel reflection
+ * - Dual-lobe solar glitter path
+ * - Seamless infinite horizon blend into atmospheric fog
+ */
+export function createOceanMaterial(skyUniforms, shoreBounds) {
+  return new THREE.ShaderMaterial({
+    transparent: false,
+    uniforms: {
+      uTime: { value: 0 },
+      uSunDir: skyUniforms.uSunDir,
+      uCoverage: skyUniforms.uCoverage,
+      uWaveScale: { value: 1.0 },
+      uShoreMap: { value: null },
+      uHasShoreMap: { value: 0.0 },
+      uShoreMin: { value: new THREE.Vector2(shoreBounds.minX, shoreBounds.minZ) },
+      uShoreMax: { value: new THREE.Vector2(shoreBounds.maxX, shoreBounds.maxZ) },
+      uReflMap: { value: null },
+      uHasReflMap: { value: 0.0 },
+      uReflMatrix: { value: new THREE.Matrix4() },
+    },
+    vertexShader: /* glsl */ `
+      uniform float uTime;
+      uniform float uWaveScale;
+      uniform sampler2D uShoreMap;
+      uniform float uHasShoreMap;
+      uniform vec2 uShoreMin;
+      uniform vec2 uShoreMax;
+      varying vec3 vWorldPos;
+      varying float vCrest;
+
+      void main() {
+        vec4 wp = modelMatrix * vec4(position, 1.0);
+        // Sample shore mask so waves stay FLAT at coastlines, breakwaters & airport island (NEVER wash over land!)
+        float shoreClamp = 1.0;
+        if (uHasShoreMap > 0.5) {
+          vec2 suv = (wp.xz - uShoreMin) / max(vec2(1.0), uShoreMax - uShoreMin);
+          if (suv.x >= 0.0 && suv.x <= 1.0 && suv.y >= 0.0 && suv.y <= 1.0) {
+            float wide = texture2D(uShoreMap, suv).g;
+            shoreClamp = 1.0 - smoothstep(0.02, 0.35, wide);
+          }
+        }
+        float dist = length(wp.xz - cameraPosition.xz);
+        float nearFade = (1.0 - smoothstep(140.0, 520.0, dist)) * shoreClamp;
+        float w1 = sin(wp.x * 0.14 + wp.z * 0.07 + uTime * 1.15);
+        float w2 = sin(wp.x * -0.09 + wp.z * 0.19 + uTime * 0.92);
+        // Gentle open-sea swell kept well below every coastal seawall & beach
+        float disp = (w1 * 0.011 + w2 * 0.008) * uWaveScale * nearFade;
+        wp.y += disp;
+        vCrest = clamp((w1 * 0.5 + w2 * 0.5) * 0.5 + 0.5, 0.0, 1.0) * nearFade;
+        vWorldPos = wp.xyz;
+        gl_Position = projectionMatrix * viewMatrix * wp;
+      }
+    `,
+    fragmentShader: /* glsl */ `
+      precision highp float;
+      uniform float uTime;
+      uniform vec3 uSunDir;
+      uniform float uCoverage;
+      uniform float uWaveScale;
+      uniform sampler2D uShoreMap;
+      uniform float uHasShoreMap;
+      uniform vec2 uShoreMin;
+      uniform vec2 uShoreMax;
+      uniform sampler2D uReflMap;
+      uniform float uHasReflMap;
+      uniform mat4 uReflMatrix;
+
+      varying vec3 vWorldPos;
+      varying float vCrest;
+
+      ${ATMOSPHERE_GLSL}
+
+      // 6-octave rotated wave field height for rich organic ripples & swells
+      float oceanHeight(vec2 p, float t, float detailFade) {
+        float h = 0.0;
+        // Broad Black Sea swells
+        h += sin(dot(p, vec2(0.86, 0.51)) * 0.24 + t * 1.05) * 0.42;
+        h += sin(dot(p, vec2(-0.55, 0.83)) * 0.37 + t * 1.32) * 0.28;
+        h += sin(dot(p, vec2(0.32, -0.95)) * 0.68 + t * 1.65) * 0.16;
+
+        // Medium chop (domain-warped slightly with noise2)
+        float n1 = noise2(p * 0.28 + vec2(t * 0.32, -t * 0.19));
+        float n2 = noise2(p * 0.62 + vec2(-t * 0.44, t * 0.37));
+        h += (n1 - 0.5) * 0.58 + (n2 - 0.5) * 0.32 * detailFade;
+
+        // Fine sunlit capillary shimmer up close
+        if (detailFade > 0.05) {
+          float n3 = noise2(p * 1.85 + vec2(t * 0.88, t * 0.54));
+          float n4 = noise2(p * 3.70 + vec2(-t * 1.25, t * 0.92));
+          h += ((n3 - 0.5) * 0.16 + (n4 - 0.5) * 0.09) * detailFade;
+        }
+        return h * uWaveScale;
+      }
+
+      vec3 oceanNormal(vec2 p, float t, float dist) {
+        float detailFade = 1.0 - smoothstep(45.0, 300.0, dist);
+        float eps = mix(0.14, 0.55, smoothstep(25.0, 320.0, dist));
+        float hC = oceanHeight(p, t, detailFade);
+        float hX = oceanHeight(p + vec2(eps, 0.0), t, detailFade);
+        float hZ = oceanHeight(p + vec2(0.0, eps), t, detailFade);
+        float amp = mix(0.13, 0.06, smoothstep(70.0, 620.0, dist));
+        return normalize(vec3((hC - hX) / eps * amp, 1.0, (hC - hZ) / eps * amp));
+      }
+
+      void main() {
+        vec2 p = vWorldPos.xz;
+        vec3 viewVec = cameraPosition - vWorldPos;
+        float dist = length(viewVec);
+        vec3 V = viewVec / max(0.001, dist);
+        vec3 L = normalize(uSunDir);
+        float dusk = smoothstep(0.46, 0.06, clamp(L.y, -0.05, 1.0));
+
+        vec3 N = oceanNormal(p, uTime, dist);
+        vec3 R = reflect(-V, N);
+        R.y = max(R.y, 0.015);
+
+        // Accurate Schlick Fresnel (water F0 = 0.02)
+        float cosNV = max(dot(N, V), 0.0);
+        float fresnel = 0.02 + 0.98 * pow(1.0 - cosNV, 4.4);
+
+        // Baked coastal proximity mask (R = tight shoreline contact, G = wider shallow turquoise band)
+        float shoreTight = 0.0;
+        float shoreWide = 0.0;
+        if (uHasShoreMap > 0.5) {
+          vec2 uv = (p - uShoreMin) / max(vec2(1.0), uShoreMax - uShoreMin);
+          if (uv.x >= 0.0 && uv.x <= 1.0 && uv.y >= 0.0 && uv.y <= 1.0) {
+            vec2 sm = texture2D(uShoreMap, uv).rg;
+            shoreTight = sm.r;
+            shoreWide = sm.g;
+          }
+        }
+
+        // Physical Beer-Lambert deep sapphire -> shallow Karadeniz turquoise
+        vec3 deepCol = mix(vec3(0.006, 0.048, 0.095), vec3(0.006, 0.022, 0.048), dusk);
+        vec3 midCol = mix(vec3(0.015, 0.145, 0.215), vec3(0.015, 0.062, 0.105), dusk);
+        vec3 shallowCol = mix(vec3(0.048, 0.36, 0.37), vec3(0.07, 0.20, 0.22), dusk);
+
+        float shallowBand = smoothstep(0.08, 0.72, shoreWide);
+        vec3 waterBody = mix(deepCol, midCol, 0.30 + 0.42 * vCrest);
+        waterBody = mix(waterBody, shallowCol, shallowBand * 0.82);
+
+        // Subsurface scattering glow peeking through crests when backlit by the sun
+        float sssFactor = pow(max(0.0, dot(V, -L + N * 0.45)), 3.2) * (0.28 + 0.72 * vCrest);
+        vec3 sssCol = mix(vec3(0.04, 0.46, 0.42), vec3(0.32, 0.30, 0.18), dusk);
+        waterBody += sssCol * sssFactor * 0.52;
+
+        // Reflect the real Rayleigh/Mie sky + drifting volumetric clouds
+        vec3 reflSky = computeAtmosphere(R, L);
+        reflSky = sampleFastClouds(R, L, uCoverage, uTime, reflSky);
+
+        // REAL-TIME PLANAR MIRROR REFLECTION of 3D geometry ABOVE the Black Sea (alpha-masked!)
+        // Sky/open-water pixels have realRefl.a == 0 -> ZERO rectangular box, ZERO seam, ZERO cloud clip!
+        if (uHasReflMap > 0.5) {
+          vec4 reflClip = uReflMatrix * vec4(vWorldPos, 1.0);
+          if (reflClip.w > 0.001) {
+            vec2 baseRuv = (reflClip.xy / reflClip.w) * 0.5 + 0.5;
+            vec2 ruv = clamp(baseRuv + N.xz * mix(0.022, 0.006, smoothstep(25.0, 280.0, dist)), vec2(0.002), vec2(0.998));
+            vec4 realRefl = texture2D(uReflMap, ruv);
+            float inScreen = smoothstep(0.0, 0.03, min(min(baseRuv.x, 1.0 - baseRuv.x), min(baseRuv.y, 1.0 - baseRuv.y)));
+            reflSky = mix(reflSky, realRefl.rgb, clamp(realRefl.a * inScreen, 0.0, 0.90));
+          }
+        }
+
+        // Vivid crisp mirror Fresnel reflection (shows green hills & clouds clearly on the Black Sea!)
+        float reflStr = clamp(0.22 + fresnel * 0.78, 0.0, 0.92);
+        vec3 col = mix(waterBody, reflSky * 0.96, reflStr);
+
+        // Dual-lobe solar specular sparkle (broad sheen + sharp diamond glints)
+        vec3 H = normalize(L + V);
+        float ndh = max(dot(N, H), 0.0);
+        vec3 sunCol = mix(vec3(1.0, 0.95, 0.86), vec3(1.25, 0.54, 0.22), dusk);
+        float specBroad = pow(ndh, 58.0) * 0.18;
+        float specSharp = pow(ndh, 480.0) * 2.6;
+        float specSparkle = pow(ndh, 1300.0) * 5.2;
+        col += sunCol * (specBroad + specSharp + specSparkle) * (0.35 + 0.65 * clamp(L.y * 2.4, 0.0, 1.0));
+
+        // Subtle, clean lacy foam strictly in the water right along real shorelines (never washing onto beaches!)
+        if (uHasShoreMap > 0.5 && shoreTight > 0.12 && shoreTight < 0.78) {
+          float foamNoise = fbm2(p * 0.85 + vec2(uTime * 0.18, -uTime * 0.14));
+          float foamFine = noise2(p * 3.4 - vec2(uTime * 0.35, uTime * 0.28));
+          float contact = smoothstep(0.45, 0.72, shoreTight + (foamNoise - 0.5) * 0.14) * (1.0 - smoothstep(0.70, 0.78, shoreTight));
+          float surfWave = sin(shoreTight * 22.0 - uTime * 1.65 + foamNoise * 3.2);
+          float surfBand = smoothstep(0.76, 0.97, surfWave) * smoothstep(0.16, 0.44, shoreTight) * (1.0 - smoothstep(0.56, 0.74, shoreTight));
+          float foamMask = clamp((contact * 0.48 + surfBand * 0.28) * (0.4 + 0.6 * foamFine), 0.0, 0.55);
+          vec3 foamCol = mix(vec3(0.86, 0.93, 0.96), vec3(0.94, 0.78, 0.66), dusk * 0.58);
+          col = mix(col, foamCol, foamMask);
+        }
+
+        // Subtle open-sea whitecaps when wind/waves are stronger
+        if (uWaveScale > 0.85) {
+          float capNoise = fbm2(p * 0.55 + vec2(uTime * 0.35, uTime * 0.14));
+          float cap = smoothstep(0.78, 0.94, vCrest * 0.62 + capNoise * 0.58) * (uWaveScale - 0.75) * 0.42;
+          cap *= (1.0 - smoothstep(100.0, 420.0, dist));
+          col = mix(col, vec3(0.86, 0.93, 0.96), clamp(cap, 0.0, 0.36));
+        }
+
+        // Seamless aerial perspective melting the vast ocean into the exact horizon sky color
+        vec3 hazeDir = normalize(vec3(vWorldPos.x - cameraPosition.x, 0.02, vWorldPos.z - cameraPosition.z));
+        vec3 horizonCol = computeAtmosphere(hazeDir, L);
+        float fogAmt = 1.0 - exp(-pow(dist * 0.00145, 1.7));
+        col = mix(col, horizonCol, clamp(fogAmt, 0.0, 1.0));
+
+        gl_FragColor = vec4(col, 1.0);
+      }
+    `,
+  });
+}
+
+/**
+ * Generates a blurred coastal proximity mask from all land/seawall/airport meshes
+ * using a single top-down orthographic render at load time.
+ * Result R channel = 1.0 right against shoreline/rocks, smoothly fading to 0.0 out at sea.
+ */
+export function buildShoreMaskTexture(renderer, root, bounds, size = 512) {
+  const { minX, maxX, minZ, maxZ } = bounds;
+  const width = maxX - minX;
+  const depth = maxZ - minZ;
+
+  // Render ONLY DRY land above sea level (world Y > 0.018) so underwater seabed NEVER triggers foam!
+  const landScene = new THREE.Scene();
+  landScene.background = new THREE.Color(0x000000);
+  const dryLandMat = new THREE.ShaderMaterial({
+    side: THREE.DoubleSide,
+    vertexShader: `
+      varying float vWorldY;
+      void main() {
+        vec4 wp = modelMatrix * vec4(position, 1.0);
+        vWorldY = wp.y;
+        gl_Position = projectionMatrix * viewMatrix * wp;
+      }
+    `,
+    fragmentShader: `
+      varying float vWorldY;
+      void main() {
+        if (vWorldY < 0.008) discard;
+        gl_FragColor = vec4(1.0, 1.0, 1.0, 1.0);
+      }
+    `,
+  });
+
+  const landCandidates = [];
+  root.traverse((obj) => {
+    if (!obj.isMesh) return;
+    const bn = (obj.name || '').replace(/\.?\d+$/, '');
+    if (bn === 'Black_Sea') return;
+    if (
+      bn.includes('Terrain') ||
+      bn.includes('Coastal_Fill') ||
+      bn.includes('Seawall') ||
+      bn.includes('Armor') ||
+      bn.includes('Island') ||
+      bn.includes('Causeway') ||
+      bn.includes('InnerFill') ||
+      bn.includes('Runway') ||
+      bn.includes('Apron') ||
+      bn.includes('AccessRoad') ||
+      bn.includes('Gravel') ||
+      bn.includes('Landside') ||
+      bn.includes('AppPier')
+    ) {
+      const clone = new THREE.Mesh(obj.geometry, dryLandMat);
+      obj.updateWorldMatrix(true, false);
+      clone.applyMatrix4(obj.matrixWorld);
+      landScene.add(clone);
+      landCandidates.push(clone);
+    }
+  });
+
+  if (landCandidates.length === 0) return null;
+
+  const orthoCam = new THREE.OrthographicCamera(
+    -width / 2, width / 2,
+    depth / 2, -depth / 2,
+    -100, 100
+  );
+  orthoCam.position.set((minX + maxX) / 2, 40, (minZ + maxZ) / 2);
+  orthoCam.lookAt((minX + maxX) / 2, 0, (minZ + maxZ) / 2);
+  orthoCam.up.set(0, 0, -1);
+  orthoCam.updateMatrixWorld();
+
+  const rtRaw = new THREE.WebGLRenderTarget(size, size, {
+    minFilter: THREE.LinearFilter,
+    magFilter: THREE.LinearFilter,
+    depthBuffer: true,
+  });
+  const rtTight = new THREE.WebGLRenderTarget(size, size, {
+    minFilter: THREE.LinearFilter,
+    magFilter: THREE.LinearFilter,
+    depthBuffer: false,
+  });
+  const rtWide = new THREE.WebGLRenderTarget(size, size, {
+    minFilter: THREE.LinearFilter,
+    magFilter: THREE.LinearFilter,
+    depthBuffer: false,
+  });
+  const rtTmp = new THREE.WebGLRenderTarget(size, size, {
+    minFilter: THREE.LinearFilter,
+    magFilter: THREE.LinearFilter,
+    depthBuffer: false,
+  });
+
+  const prevRT = renderer.getRenderTarget();
+  const prevShadow = renderer.shadowMap.enabled;
+  renderer.shadowMap.enabled = false;
+  renderer.setRenderTarget(rtRaw);
+  renderer.clear();
+  renderer.render(landScene, orthoCam);
+
+  // Separable Gaussian blur helper
+  const blurScene = new THREE.Scene();
+  const blurCam = new THREE.OrthographicCamera(-1, 1, 1, -1, 0, 1);
+  const blurMat = new THREE.ShaderMaterial({
+    uniforms: {
+      tInput: { value: rtRaw.texture },
+      uStep: { value: new THREE.Vector2(1 / size, 0) },
+    },
+    vertexShader: `
+      varying vec2 vUv;
+      void main() { vUv = uv; gl_Position = vec4(position.xy, 0.0, 1.0); }
+    `,
+    fragmentShader: `
+      uniform sampler2D tInput;
+      uniform vec2 uStep;
+      varying vec2 vUv;
+      void main() {
+        float sum = texture2D(tInput, vUv).r * 0.22;
+        sum += (texture2D(tInput, vUv + uStep * 1.3).r + texture2D(tInput, vUv - uStep * 1.3).r) * 0.19;
+        sum += (texture2D(tInput, vUv + uStep * 2.8).r + texture2D(tInput, vUv - uStep * 2.8).r) * 0.12;
+        sum += (texture2D(tInput, vUv + uStep * 4.6).r + texture2D(tInput, vUv - uStep * 4.6).r) * 0.08;
+        gl_FragColor = vec4(sum, sum, sum, 1.0);
+      }
+    `,
+  });
+  blurScene.add(new THREE.Mesh(new THREE.PlaneGeometry(2, 2), blurMat));
+
+  // Pass 1: Tight shoreline blur for crisp coastal foam (stored in R channel)
+  blurMat.uniforms.tInput.value = rtRaw.texture;
+  blurMat.uniforms.uStep.value.set(0.55 / size, 0);
+  renderer.setRenderTarget(rtTmp);
+  renderer.render(blurScene, blurCam);
+
+  blurMat.uniforms.tInput.value = rtTmp.texture;
+  blurMat.uniforms.uStep.value.set(0, 0.55 / size);
+  renderer.setRenderTarget(rtTight);
+  renderer.render(blurScene, blurCam);
+
+  // Pass 2: Wider blur for shallow turquoise coastal water (stored in G channel)
+  blurMat.uniforms.tInput.value = rtTight.texture;
+  blurMat.uniforms.uStep.value.set(1.6 / size, 0);
+  renderer.setRenderTarget(rtTmp);
+  renderer.render(blurScene, blurCam);
+
+  blurMat.uniforms.tInput.value = rtTmp.texture;
+  blurMat.uniforms.uStep.value.set(0, 1.6 / size);
+  renderer.setRenderTarget(rtWide);
+  renderer.render(blurScene, blurCam);
+
+  // Pack (R = tight shoreline foam mask, G = wide shallow turquoise mask) with Y flip matched to world +Z
+  const outScene = new THREE.Scene();
+  const copyMat = new THREE.ShaderMaterial({
+    uniforms: {
+      tTight: { value: rtTight.texture },
+      tWide: { value: rtWide.texture },
+    },
+    vertexShader: `
+      varying vec2 vUv;
+      void main() { vUv = uv; gl_Position = vec4(position.xy, 0.0, 1.0); }
+    `,
+    fragmentShader: `
+      uniform sampler2D tTight;
+      uniform sampler2D tWide;
+      varying vec2 vUv;
+      void main() {
+        vec2 fuv = vec2(vUv.x, 1.0 - vUv.y);
+        float tight = clamp(texture2D(tTight, fuv).r * 1.15, 0.0, 1.0);
+        float wide = clamp(texture2D(tWide, fuv).r * 1.35, 0.0, 1.0);
+        gl_FragColor = vec4(tight, wide, 0.0, 1.0);
+      }
+    `,
+  });
+  outScene.add(new THREE.Mesh(new THREE.PlaneGeometry(2, 2), copyMat));
+  renderer.setRenderTarget(rtTmp);
+  renderer.render(outScene, blurCam);
+
+  renderer.setRenderTarget(prevRT);
+  renderer.shadowMap.enabled = prevShadow;
+
+  dryLandMat.dispose();
+  blurMat.dispose();
+  copyMat.dispose();
+  rtRaw.dispose();
+  rtTight.dispose();
+  rtWide.dispose();
+
+  return { texture: rtTmp.texture, dispose: () => rtTmp.dispose() };
+}

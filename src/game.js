@@ -1,0 +1,1403 @@
+import * as THREE from 'three';
+import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js';
+import { DRACOLoader } from 'three/addons/loaders/DRACOLoader.js';
+import { EffectComposer } from 'three/addons/postprocessing/EffectComposer.js';
+import { RenderPass } from 'three/addons/postprocessing/RenderPass.js';
+import { UnrealBloomPass } from 'three/addons/postprocessing/UnrealBloomPass.js';
+import { ShaderPass } from 'three/addons/postprocessing/ShaderPass.js';
+import { OutputPass } from 'three/addons/postprocessing/OutputPass.js';
+import { createSkyMaterial, createOceanMaterial, buildShoreMaskTexture } from '../shaders.js?v=9';
+import { FLIRPostShader, createThermalManager } from './thermal.js?v=12';
+import { LOBBY, ARENA, PLAYER, MATCH, CHARACTER_OPTIONS } from './config.js';
+import { createCharacterMesh } from './character.js?v=3';
+import { createPhysicsFX } from './physics.js?v=11';
+import { createAC130 } from './ac130.js?v=8';
+import { createArena } from './arena.js?v=18';
+import { createNetwork } from './network.js?v=3';
+import { sfx } from './audio.js?v=5';
+
+// ===== DOM REFS =====
+const container = document.getElementById('canvas-container');
+const loaderEl = document.getElementById('loader');
+const loaderStatus = document.getElementById('loader-status');
+const progressBar = document.getElementById('progress-bar');
+const suppressionOverlay = document.getElementById('suppression-overlay');
+const lowHpOverlay = document.getElementById('lowhp-overlay');
+const fpsDot = document.getElementById('fps-dot');
+
+const entryModal = document.getElementById('entry-modal');
+const nickInput = document.getElementById('nick-input');
+const skinSwatches = document.getElementById('skin-swatches');
+const jacketSwatches = document.getElementById('jacket-swatches');
+const pantsSwatches = document.getElementById('pants-swatches');
+const shoeSwatches = document.getElementById('shoe-swatches');
+const hairColorSwatches = document.getElementById('hair-color-swatches');
+const hairStyleSelect = document.getElementById('hair-style-select');
+const beardSelect = document.getElementById('beard-select');
+const hatSelect = document.getElementById('hat-select');
+const backpackSelect = document.getElementById('backpack-select');
+const serverInput = document.getElementById('server-input');
+const enterLobbyBtn = document.getElementById('enter-lobby-btn');
+
+const lobbyHud = document.getElementById('lobby-hud');
+const lobbyPlayersList = document.getElementById('lobby-players-list');
+const lobbyConnBadge = document.getElementById('lobby-conn-badge');
+const startMatchBtn = document.getElementById('start-match-btn');
+const editCharBtn = document.getElementById('edit-char-btn');
+const copyInviteBtn = document.getElementById('copy-invite-btn');
+const rolePrefSelect = document.getElementById('role-pref');
+
+const roleBanner = document.getElementById('role-banner');
+const roleBannerTitle = document.getElementById('role-banner-title');
+const roleBannerSub = document.getElementById('role-banner-sub');
+
+const survivorHud = document.getElementById('survivor-hud');
+const phaseLabel = document.getElementById('phase-label');
+const phaseTimer = document.getElementById('phase-timer');
+const aliveCountEl = document.getElementById('alive-count');
+const hpFill = document.getElementById('hp-fill');
+const hpText = document.getElementById('hp-text');
+const coverBadge = document.getElementById('cover-badge');
+const stanceBadge = document.getElementById('stance-badge');
+const interactPrompt = document.getElementById('interact-prompt');
+const fuelMiniFill = document.getElementById('fuel-mini-fill');
+
+const gunnerHud = document.getElementById('gunner-hud');
+const flirHudLayer = document.getElementById('flir-hud-layer');
+const gunnerTimerEl = document.getElementById('gunner-timer');
+const gunnerFuelPct = document.getElementById('gunner-fuel-pct');
+const ammo30El = document.getElementById('ammo-30');
+const ammo105El = document.getElementById('ammo-105');
+const wpn30Card = document.getElementById('wpn-30-card');
+const wpn105Card = document.getElementById('wpn-105-card');
+const gunnerVisionEl = document.getElementById('gunner-vision');
+const gunnerZoomModeEl = document.getElementById('gunner-zoom-mode');
+const flirFfEl = document.getElementById('flir-ff');
+const flirHdgEl = document.getElementById('flir-hdg');
+const flirStatusEl = document.getElementById('flir-status');
+const gunnerAliveEl = document.getElementById('gunner-alive');
+const hitmarkerEl = document.getElementById('hitmarker');
+const transitNotice = document.getElementById('transit-notice');
+const transitEta = document.getElementById('transit-eta');
+const transitCamName = document.getElementById('transit-cam-name');
+const thermalBarFill = document.getElementById('thermal-bar-fill');
+
+const roundEndModal = document.getElementById('round-end-modal');
+const roundEndTitle = document.getElementById('round-end-title');
+const roundEndSub = document.getElementById('round-end-sub');
+const roundEndTimer = document.getElementById('round-end-timer');
+const roundScoreboard = document.getElementById('round-scoreboard');
+const killfeedEl = document.getElementById('killfeed');
+const staminaFill = document.getElementById('stamina-fill');
+const radarCanvas = document.getElementById('radar-canvas');
+const radarCtx = radarCanvas ? radarCanvas.getContext('2d') : null;
+const muteBtn = document.getElementById('mute-btn');
+
+// ===== PROFILE =====
+const savedProfile = (() => {
+  try { return JSON.parse(localStorage.getItem('rize_ac130_profile') || '{}'); } catch { return {}; }
+})();
+
+const myProfile = {
+  nick: savedProfile.nick || 'Oyuncu53',
+  appearance: {
+    skin: savedProfile.appearance?.skin || CHARACTER_OPTIONS.skins[2],
+    jacket: savedProfile.appearance?.jacket || CHARACTER_OPTIONS.jackets[0],
+    pants: savedProfile.appearance?.pants || CHARACTER_OPTIONS.pants[0],
+    shoes: savedProfile.appearance?.shoes || CHARACTER_OPTIONS.shoes[0],
+    hairColor: savedProfile.appearance?.hairColor || CHARACTER_OPTIONS.hairColors[0],
+    hairStyle: savedProfile.appearance?.hairStyle || 'short',
+    beard: savedProfile.appearance?.beard || 'none',
+    hat: savedProfile.appearance?.hat || 'bere',
+    backpack: savedProfile.appearance?.backpack || 'none',
+  },
+};
+const saveProfile = () => localStorage.setItem('rize_ac130_profile', JSON.stringify(myProfile));
+
+function buildSwatches(el, colors, current, onPick) {
+  el.innerHTML = '';
+  for (const col of colors) {
+    const btn = document.createElement('button');
+    btn.className = 'swatch' + (col === current ? ' active' : '');
+    btn.style.background = col;
+    btn.type = 'button';
+    btn.addEventListener('click', () => {
+      el.querySelectorAll('.swatch').forEach((b) => b.classList.remove('active'));
+      btn.classList.add('active');
+      onPick(col);
+      sfx.playClick();
+    });
+    el.appendChild(btn);
+  }
+}
+
+nickInput.value = myProfile.nick;
+buildSwatches(skinSwatches, CHARACTER_OPTIONS.skins, myProfile.appearance.skin, (c) => { myProfile.appearance.skin = c; saveProfile(); applyMyPreview(); });
+buildSwatches(jacketSwatches, CHARACTER_OPTIONS.jackets, myProfile.appearance.jacket, (c) => { myProfile.appearance.jacket = c; saveProfile(); applyMyPreview(); });
+buildSwatches(pantsSwatches, CHARACTER_OPTIONS.pants, myProfile.appearance.pants, (c) => { myProfile.appearance.pants = c; saveProfile(); applyMyPreview(); });
+if (shoeSwatches) buildSwatches(shoeSwatches, CHARACTER_OPTIONS.shoes, myProfile.appearance.shoes, (c) => { myProfile.appearance.shoes = c; saveProfile(); applyMyPreview(); });
+if (hairColorSwatches) buildSwatches(hairColorSwatches, CHARACTER_OPTIONS.hairColors, myProfile.appearance.hairColor, (c) => { myProfile.appearance.hairColor = c; saveProfile(); applyMyPreview(); });
+if (hairStyleSelect) {
+  hairStyleSelect.innerHTML = CHARACTER_OPTIONS.hairStyles.map((h) => `<option value="${h.id}">${h.label}</option>`).join('');
+  hairStyleSelect.value = myProfile.appearance.hairStyle;
+  hairStyleSelect.addEventListener('change', () => { myProfile.appearance.hairStyle = hairStyleSelect.value; saveProfile(); applyMyPreview(); sfx.playClick(); });
+}
+if (beardSelect) {
+  beardSelect.innerHTML = CHARACTER_OPTIONS.beards.map((h) => `<option value="${h.id}">${h.label}</option>`).join('');
+  beardSelect.value = myProfile.appearance.beard;
+  beardSelect.addEventListener('change', () => { myProfile.appearance.beard = beardSelect.value; saveProfile(); applyMyPreview(); sfx.playClick(); });
+}
+hatSelect.innerHTML = CHARACTER_OPTIONS.hats.map((h) => `<option value="${h.id}">${h.label}</option>`).join('');
+hatSelect.value = myProfile.appearance.hat;
+hatSelect.addEventListener('change', () => { myProfile.appearance.hat = hatSelect.value; saveProfile(); applyMyPreview(); sfx.playClick(); });
+if (backpackSelect) {
+  backpackSelect.innerHTML = CHARACTER_OPTIONS.backpacks.map((h) => `<option value="${h.id}">${h.label}</option>`).join('');
+  backpackSelect.value = myProfile.appearance.backpack;
+  backpackSelect.addEventListener('change', () => { myProfile.appearance.backpack = backpackSelect.value; saveProfile(); applyMyPreview(); sfx.playClick(); });
+}
+
+// ===== RENDERER, SCENE, SKY, OCEAN =====
+const SHORE_BOUNDS = { minX: -65, maxX: 345, minZ: -260, maxZ: 60 };
+
+const renderer = new THREE.WebGLRenderer({ antialias: true, powerPreference: 'high-performance' });
+renderer.setPixelRatio(Math.min(window.devicePixelRatio, 1.25));
+renderer.setSize(window.innerWidth, window.innerHeight);
+renderer.outputColorSpace = THREE.SRGBColorSpace;
+renderer.toneMapping = THREE.ACESFilmicToneMapping;
+renderer.toneMappingExposure = 0.96;
+renderer.shadowMap.enabled = true;
+renderer.shadowMap.type = THREE.PCFSoftShadowMap;
+container.appendChild(renderer.domElement);
+
+const scene = new THREE.Scene();
+scene.background = new THREE.Color('#9ec4e5');
+scene.fog = new THREE.FogExp2('#b6d0e5', 0.00105);
+
+const skyMat = createSkyMaterial();
+const skyMesh = new THREE.Mesh(new THREE.SphereGeometry(2600, 48, 24), skyMat);
+skyMesh.frustumCulled = false;
+scene.add(skyMesh);
+
+const sunDir = new THREE.Vector3(0.45, 0.56, -0.52).normalize();
+skyMat.uniforms.uSunDir.value.copy(sunDir);
+skyMat.uniforms.uCoverage.value = 0.52;
+
+const camera = new THREE.PerspectiveCamera(58, window.innerWidth / window.innerHeight, 0.015, 4500);
+
+const renderTarget = new THREE.WebGLRenderTarget(window.innerWidth, window.innerHeight, {
+  type: THREE.HalfFloatType,
+  samples: 0,
+});
+const composer = new EffectComposer(renderer, renderTarget);
+composer.addPass(new RenderPass(scene, camera));
+// Half-res bloom = 2x faster post-processing with identical soft cinematic glow!
+const bloomPass = new UnrealBloomPass(new THREE.Vector2(Math.floor(window.innerWidth / 2), Math.floor(window.innerHeight / 2)), 0.14, 0.38, 1.15);
+composer.addPass(bloomPass);
+const flirPass = new ShaderPass(FLIRPostShader);
+composer.addPass(flirPass);
+composer.addPass(new OutputPass());
+
+// Dynamic sky IBL
+const pmrem = new THREE.PMREMGenerator(renderer);
+const envScene = new THREE.Scene();
+envScene.add(new THREE.Mesh(new THREE.SphereGeometry(40, 20, 10), skyMat));
+const envRT = pmrem.fromScene(envScene, 0.035);
+scene.environment = envRT.texture;
+scene.environmentIntensity = 0.85;
+
+// Lights
+const hemiLight = new THREE.HemisphereLight('#bfd9f5', '#2d3b27', 0.58);
+scene.add(hemiLight);
+
+const sunLight = new THREE.DirectionalLight('#ffefd0', 2.45);
+sunLight.castShadow = true;
+sunLight.shadow.mapSize.set(2048, 2048);
+sunLight.shadow.camera.near = 2;
+sunLight.shadow.camera.far = 45;
+const SH = 3.6;
+sunLight.shadow.camera.left = -SH;
+sunLight.shadow.camera.right = SH;
+sunLight.shadow.camera.top = SH;
+sunLight.shadow.camera.bottom = -SH;
+sunLight.shadow.bias = -0.0009;
+sunLight.shadow.normalBias = 0.025;
+sunLight.shadow.radius = 2.2;
+scene.add(sunLight);
+scene.add(sunLight.target);
+
+// Seamless Black Sea ocean (lowered to -0.008 with vertex coast clamping + real-time planar mirror!)
+const WATER_Y = -0.008;
+const oceanMat = createOceanMaterial(skyMat.uniforms, SHORE_BOUNDS);
+const oceanGeo = new THREE.PlaneGeometry(4600, 4600, 96, 96);
+oceanGeo.rotateX(-Math.PI / 2);
+const oceanMesh = new THREE.Mesh(oceanGeo, oceanMat);
+oceanMesh.position.set(120, WATER_Y, -95);
+oceanMesh.frustumCulled = false;
+oceanMesh.name = 'Procedural_Black_Sea';
+scene.add(oceanMesh);
+
+// Distant horizon comes directly from REAL Rize DEM/satellite terrain exported from Blender!
+
+// Real-time alpha-masked planar mirror reflection target for the Black Sea (384x216 HalfFloat, geometry above WATER_Y only!)
+const reflTarget = new THREE.WebGLRenderTarget(384, 216, {
+  type: THREE.HalfFloatType,
+  minFilter: THREE.LinearFilter,
+  magFilter: THREE.LinearFilter,
+  depthBuffer: true,
+});
+const reflClipPlane = new THREE.Plane(new THREE.Vector3(0, 1, 0), -WATER_Y + 0.01);
+const reflClearColor = new THREE.Color(0x000000);
+const reflPrevClear = new THREE.Color();
+const reflCamera = new THREE.PerspectiveCamera();
+const reflLookDir = new THREE.Vector3();
+const reflLookPt = new THREE.Vector3();
+const reflMatrix = new THREE.Matrix4();
+oceanMat.uniforms.uReflMap.value = reflTarget.texture;
+oceanMat.uniforms.uHasReflMap.value = 1.0;
+let reflFrame = 0;
+
+// ===== GAME SUBSYSTEMS =====
+const physics = createPhysicsFX(scene);
+const arena = createArena(scene, physics);
+const ac130 = createAC130(scene);
+
+const playerMeshes = new Map();
+const thermalMgr = createThermalManager(scene, playerMeshes);
+
+const aimGroundPlane = new THREE.Plane(new THREE.Vector3(0, 1, 0), -ARENA.floorY);
+const raycaster = new THREE.Raycaster();
+const centerNDC = new THREE.Vector2(0, 0);
+
+let gameState = {
+  phase: 'LOBBY', timer: 0, gunnerId: null,
+  fuel: MATCH.fuelDurationSec, fuelMax: MATCH.fuelDurationSec,
+  ammo: { '30mm': MATCH.weapons['30mm'].ammo, '105mm': MATCH.weapons['105mm'].ammo },
+  winner: null, roundNum: 0, players: [], myId: 'local_player', online: false,
+};
+
+let inEntryScreen = true;
+let myPos = new THREE.Vector3(LOBBY.spawns[0].x, LOBBY.floorY, LOBBY.spawns[0].z);
+let myVelY = 0, myGrounded = true;
+let myYaw = Math.PI, camYaw = Math.PI, camPitch = 0.28;
+let screenShake = 0;
+let suppression = 0;
+let stamina = 1.0;
+let myProne = false;
+let myCrouchToggle = false;
+let leanVal = 0;
+let transitElapsed = 0; // TRUE 60 FPS continuous transit clock (eliminates 10 Hz teleporting!)
+const radarPings = [];
+const prevAliveMap = new Map();
+const crushedIds = new Set();
+
+// Gunner 3D blast-radius ground ring indicator (razor-thin even in NARO zoom!)
+const blastRingGeo = new THREE.RingGeometry(0.985, 1.0, 64);
+blastRingGeo.rotateX(-Math.PI / 2);
+const blastRing = new THREE.Mesh(
+  blastRingGeo,
+  new THREE.MeshBasicMaterial({ color: '#ffffff', transparent: true, opacity: 0.42, side: THREE.DoubleSide, depthTest: false })
+);
+blastRing.visible = false;
+blastRing.renderOrder = 20;
+blastRing.userData._thermalSkip = true;
+scene.add(blastRing);
+
+function pushKillfeed(text) {
+  const el = document.createElement('div');
+  el.className = 'kf-item';
+  el.innerHTML = text;
+  killfeedEl.prepend(el);
+  while (killfeedEl.children.length > 4) killfeedEl.lastChild.remove();
+  setTimeout(() => el.remove(), 5500);
+}
+
+// Gunner gimbal state (camera rotates smoothly to track cursor, ZERO wing clipping!)
+let activeWeapon = '30mm';
+let weaponCooldown = 0;
+let thermalMode = 'whitehot'; // Single authentic FLIR thermal mode: 'whitehot' | 'color'
+let thermalCharge = 1.0;
+let thermalCooldown = 0;
+let transitCamIdx = 0;
+let manualTransitCam = false;
+let gunnerZoomLevel = 0; // 0 WIDE, 1 MED, 2 NARO
+const zoomFovs = [44, 24, 12];
+const zoomLabels = ['WIDE', 'MED', 'NARO'];
+let gunnerLookTarget = new THREE.Vector3(ARENA.center.x, ARENA.floorY, ARENA.center.z);
+let gunnerAimOffset = new THREE.Vector2(0, 0); // mouse-controlled smooth slew offset on plaza
+let gunnerAimPoint = new THREE.Vector3(ARENA.center.x, ARENA.floorY, ARENA.center.z);
+let firingHeld = false;
+let hitmarkerTimer = 0;
+let hitmarkerKill = false;
+let stepAccum = 0;
+const ndcMouse = new THREE.Vector2(0, 0);
+
+function applyMyPreview() {
+  const me = playerMeshes.get(gameState.myId);
+  if (me) {
+    me.setAppearance(myProfile.appearance);
+    if (me._nick !== myProfile.nick) { me.setNick(myProfile.nick); me._nick = myProfile.nick; }
+  }
+  net.updateProfile(myProfile.nick, myProfile.appearance);
+}
+
+// ===== NETWORK =====
+let prevPhase = 'LOBBY';
+const remoteTargets = new Map();
+const net = createNetwork({
+  onConnectionChange: ({ label }) => { lobbyConnBadge.textContent = label; },
+  onDoorToggle: (data) => {
+    if (data?.doorId && arena.setDoorState) arena.setDoorState(data.doorId, data.open);
+  },
+  onResetArena: () => {
+    arena.resetArena();
+    physics.clearRound();
+    ac130.resetOnRunway();
+    crushedIds.clear();
+    suppression = 0;
+  },
+  onState: (st) => {
+    const phaseChanged = st.phase !== prevPhase;
+    prevPhase = st.phase;
+    gameState = st;
+
+    // Reset map cleanly for ALL online clients whenever a new round starts or returns to lobby!
+    if (st.online && phaseChanged && (st.phase === 'ROLE_REVEAL' || st.phase === 'LOBBY')) {
+      arena.resetArena();
+      physics.clearRound();
+      ac130.resetOnRunway();
+      crushedIds.clear();
+      suppression = 0;
+    }
+
+    const seen = new Set();
+    for (const p of st.players) {
+      seen.add(p.id);
+      let ch = playerMeshes.get(p.id);
+      if (!ch) {
+        ch = createCharacterMesh(p.nick, p.appearance);
+        ch._nick = p.nick;
+        ch.group.position.set(p.x, p.y, p.z);
+        ch.group.rotation.y = p.rotY || 0;
+        scene.add(ch.group);
+        playerMeshes.set(p.id, ch);
+      } else {
+        ch.setAppearance(p.appearance);
+        if (ch._nick !== p.nick) { ch.setNick(p.nick); ch._nick = p.nick; }
+      }
+      ch.setAlive(p.alive && !(st.phase !== 'LOBBY' && st.phase !== 'ROUND_END' && p.role === 'gunner'));
+      if (thermalMgr.isActive()) {
+        thermalMgr.ensureHumanHot(ch);
+      }
+      // NEVER show survivor nameplates to the AC-130 gunner (neither TV nor Thermal!)
+      const hideTags = isMyRole('gunner') && (st.phase === 'HIDE_AND_TAKEOFF' || st.phase === 'ACTIVE_COMBAT');
+      ch.getLabelSprite().visible = p.alive && !thermalMgr.isActive() && !hideTags && !(p.id === st.myId && !isMyRole('gunner') && (st.phase === 'HIDE_AND_TAKEOFF' || st.phase === 'ACTIVE_COMBAT'));
+      if (p.id !== st.myId) {
+        remoteTargets.set(p.id, { x: p.x, y: p.y, z: p.z, rotY: p.rotY || 0 });
+      }
+    }
+    for (const [id, ch] of playerMeshes.entries()) {
+      if (!seen.has(id)) { scene.remove(ch.group); playerMeshes.delete(id); remoteTargets.delete(id); }
+    }
+
+    // Detect fresh eliminations for live Killfeed + audio confirm!
+    for (const p of st.players) {
+      const wasAlive = prevAliveMap.get(p.id);
+      if (wasAlive === true && p.alive === false && st.phase === 'ACTIVE_COMBAT') {
+        const tag = crushedIds.has(p.id) ? ' [ÇÖKME]' : '';
+        pushKillfeed(`<strong>AC-130J</strong>${tag} ✕ ${p.nick}`);
+        crushedIds.delete(p.id);
+        if (isMyRole('gunner')) {
+          sfx.playKillConfirm();
+          hitmarkerTimer = 0.42;
+          hitmarkerKill = true;
+        } else if (p.id === gameState.myId) sfx.playDamageHit();
+      }
+      prevAliveMap.set(p.id, p.alive);
+    }
+
+    if (phaseChanged) handlePhaseTransition(st.phase);
+    renderLobbyList();
+    updateHUD();
+  },
+  onShot: (data) => {
+    const wDef = MATCH.weapons[data.weapon];
+    const start = new THREE.Vector3(data.origin.x, data.origin.y, data.origin.z);
+    const end = new THREE.Vector3(data.target.x, data.target.y, data.target.z);
+    const isHeavy = data.weapon === '105mm';
+
+    if (isHeavy) sfx.play105mm();
+    else sfx.play30mm();
+
+    const distToEnd = myPos.distanceTo(end);
+    // Survivors hear chilling incoming shell whistle before detonation!
+    if (!isMyRole('gunner') && distToEnd < 2.2) {
+      sfx.playShellWhistle(isHeavy ? 0.42 : 0.20, isHeavy);
+    }
+
+    if (isMyRole('gunner')) {
+      screenShake = Math.max(screenShake, isHeavy ? 0.48 : 0.12);
+    }
+
+    physics.spawnTracer(start, end, wDef.projectileSpeed, isHeavy, () => {
+      const blastPower = isHeavy ? 1.5 : 0.58;
+      sfx.playExplosion(blastPower);
+      physics.spawnExplosion(end, wDef.blastRadius, isHeavy);
+      radarPings.push({ x: end.x, z: end.z, age: 0, heavy: isHeavy });
+
+      if (!isMyRole('gunner')) {
+        const proximity = Math.max(0, 1 - distToEnd / (isHeavy ? 1.75 : 0.95));
+        screenShake = Math.max(screenShake, proximity * (isHeavy ? 0.95 : 0.35));
+        suppression = Math.min(1.0, suppression + proximity * (isHeavy ? 0.92 : 0.42));
+        if (isHeavy && proximity > 0.45) sfx.playTinnitus(proximity);
+      }
+
+      if (data.shooterId === gameState.myId || (!gameState.online && data.shooterId === gameState.gunnerId)) {
+        const { destroyedIds, collapsedBuildings } = arena.applyBlast(end, wDef.blastRadius, wDef.damage, wDef.impulse);
+        const hits = [];
+        const bStates = arena.getBuildingStates();
+
+        if (collapsedBuildings.length > 0) {
+          sfx.playBuildingCollapse();
+          sfx.playExplosion(1.65);
+          screenShake = Math.max(screenShake, 1.0);
+          for (const bId of collapsedBuildings) {
+            const b = bStates[bId];
+            if (!b) continue;
+            if (b.named) pushKillfeed(`🏚️ <strong>${b.label}</strong> ÇÖKTÜ!`);
+            if (!isMyRole('gunner')) suppression = Math.max(suppression, b.named ? 1.0 : 0.65);
+          }
+        }
+
+        for (const p of gameState.players) {
+          if (p.role !== 'survivor' || !p.alive) continue;
+          const pPos = p.id === gameState.myId ? myPos : new THREE.Vector3(p.x, p.y, p.z);
+
+          // Instant crush elimination for ANYONE caught inside a newly collapsed building!
+          let crushed = false;
+          for (const bId of collapsedBuildings) {
+            const b = bStates[bId];
+            if (b && Math.abs(pPos.x - b.cx) < b.hw && Math.abs(pPos.z - b.cz) < b.hd) {
+              hits.push({ id: p.id, damage: 999, cause: 'collapse' });
+              crushedIds.add(p.id);
+              crushed = true;
+              break;
+            }
+          }
+          if (crushed) continue;
+
+          const d = pPos.distanceTo(end);
+          if (d <= wDef.blastRadius) {
+            const covered = arena.hasOverheadCover(pPos);
+            const coverMult = covered ? (isHeavy ? 0.55 : 0.20) : 1.0;
+            const falloff = Math.max(0.25, 1 - d / wDef.blastRadius);
+            const dmg = Math.round(wDef.damage * falloff * coverMult);
+            if (dmg > 0) hits.push({ id: p.id, damage: dmg });
+          }
+        }
+        if (hits.length > 0 && isMyRole('gunner')) {
+          if (hitmarkerTimer <= 0) hitmarkerKill = false;
+          hitmarkerTimer = Math.max(hitmarkerTimer, 0.28);
+        }
+        net.reportImpact(data.weapon, { x: end.x, y: end.y, z: end.z }, destroyedIds, hits, collapsedBuildings);
+      }
+    });
+  },
+  onImpact: (data) => {
+    const pos = new THREE.Vector3(data.pos.x, data.pos.y, data.pos.z);
+    const wDef = MATCH.weapons[data.weapon];
+    if (Array.isArray(data.crushedIds)) {
+      for (const id of data.crushedIds) crushedIds.add(id);
+    }
+    if (data.destroyedIds?.length || data.collapsedBuildings?.length) {
+      arena.destroyByIds(data.destroyedIds, pos, wDef.impulse, data.collapsedBuildings || []);
+      if (data.collapsedBuildings?.length) {
+        sfx.playBuildingCollapse();
+        sfx.playExplosion(1.65);
+        screenShake = Math.max(screenShake, 0.95);
+        const bStates = arena.getBuildingStates();
+        for (const bId of data.collapsedBuildings) {
+          const b = bStates[bId];
+          if (b) pushKillfeed(`🏚️ <strong>${b.label}</strong> ÇÖKTÜ!`);
+        }
+      }
+    }
+  },
+});
+
+function isMyRole(role) {
+  const me = gameState.players.find((p) => p.id === gameState.myId);
+  return me && me.role === role;
+}
+
+function setThermalVisuals(mode) {
+  const isThermal = mode === 'whitehot';
+  thermalMgr.setEnabled(isThermal);
+  if (physics.setThermalMode) physics.setThermalMode(isThermal);
+  // Subtle cool-gray atmospheric haze keeps distant hills layered like real TADS FLIR!
+  scene.fog.density = isThermal ? 0.00045 : 0.00105;
+  scene.fog.color.set(isThermal ? '#565d63' : '#b6d0e5');
+  scene.background.set(isThermal ? '#444a50' : '#9ec4e5');
+  flirPass.uniforms.uEnabled.value = isThermal ? 1.0 : 0.0;
+  flirPass.uniforms.uInvert.value = 0.0; // Single crisp White-Hot FLIR only!
+
+  // Hide ALL nameplates from the AC-130 gunner (both TV & Thermal) so targets must be spotted visually!
+  const hideTagsForGunner = isMyRole('gunner') && (gameState.phase === 'HIDE_AND_TAKEOFF' || gameState.phase === 'ACTIVE_COMBAT');
+  for (const ch of playerMeshes.values()) {
+    ch.getLabelSprite().visible = !isThermal && !hideTagsForGunner;
+  }
+
+  if (thermalCooldown > 0) {
+    gunnerVisionEl.textContent = `COOL ${thermalCooldown.toFixed(1)}s`;
+  } else {
+    gunnerVisionEl.textContent = isThermal ? 'FLIR' : 'TV';
+  }
+}
+
+function handlePhaseTransition(phase) {
+  if (phase !== 'ACTIVE_COMBAT') setThermalVisuals('color');
+
+  if (phase === 'LOBBY') {
+    myProne = false; myCrouchToggle = false; leanVal = 0;
+    document.body.classList.remove('gunner-active');
+    if (document.pointerLockElement) document.exitPointerLock();
+    arena.setActiveArea('lobby');
+    ac130.resetOnRunway();
+    const myIdx = Math.max(0, gameState.players.findIndex((p) => p.id === gameState.myId));
+    const sp = LOBBY.spawns[myIdx % LOBBY.spawns.length];
+    myPos.set(sp.x, LOBBY.floorY, sp.z);
+    myVelY = 0; myYaw = Math.PI; camYaw = Math.PI; camPitch = 0.28;
+    thermalMode = 'whitehot'; thermalCharge = 1.0; thermalCooldown = 0;
+    transitCamIdx = 0; manualTransitCam = false; gunnerZoomLevel = 0; activeWeapon = '30mm';
+    gunnerAimOffset.set(0, 0);
+    suppression = 0;
+    roleBanner.classList.add('hidden');
+    roundEndModal.classList.add('hidden');
+    gunnerHud.classList.add('hidden');
+    survivorHud.classList.add('hidden');
+    if (!inEntryScreen) lobbyHud.classList.remove('hidden');
+  } else if (phase === 'ROLE_REVEAL') {
+    sfx.playRoleSting();
+    lobbyHud.classList.add('hidden');
+    roundEndModal.classList.add('hidden');
+    arena.setActiveArea('arena');
+    ac130.resetOnRunway();
+
+    const gunner = isMyRole('gunner');
+    roleBanner.classList.remove('hidden');
+    roleBanner.classList.toggle('is-gunner', gunner);
+    roleBannerTitle.textContent = gunner ? 'AC-130J GHOSTRIDER GUNNER' : 'SAKLANAN (HAYATTA KAL)';
+    roleBannerSub.textContent = gunner
+      ? 'Rize-Artvin Havalimanı’ndan kalkış başlıyor. Şehirdeki herkesi yakıt ve mühimmat bitmeden durdur!'
+      : 'AC-130 geliyor! Şeyh Camii, Huzur Restaurant, Çayhan Cafe veya Çarşı (Eczane/Pastane/Çaykur) içine saklan — çöken bina ezer!';
+
+    const myIdx = Math.max(0, gameState.players.findIndex((p) => p.id === gameState.myId));
+    const sp = ARENA.spawns[myIdx % ARENA.spawns.length];
+    myPos.set(sp.x, arena.getFloorY(sp.x, sp.z, 'arena'), sp.z);
+    myVelY = 0;
+  } else if (phase === 'HIDE_AND_TAKEOFF') {
+    roleBanner.classList.add('hidden');
+    transitElapsed = 0; // Start smooth 60 FPS takeoff clock from 0!
+    if (isMyRole('gunner')) {
+      document.body.classList.add('gunner-active');
+      if (document.pointerLockElement) document.exitPointerLock();
+      gunnerHud.classList.remove('hidden');
+      flirHudLayer.classList.add('hidden');
+      transitNotice.classList.remove('hidden');
+      survivorHud.classList.add('hidden');
+      setThermalVisuals('color');
+    } else {
+      survivorHud.classList.remove('hidden');
+      gunnerHud.classList.add('hidden');
+    }
+  } else if (phase === 'ACTIVE_COMBAT') {
+    transitNotice.classList.add('hidden');
+    if (isMyRole('gunner')) {
+      document.body.classList.add('gunner-active');
+      if (document.pointerLockElement) document.exitPointerLock();
+      gunnerHud.classList.remove('hidden');
+      flirHudLayer.classList.remove('hidden');
+      survivorHud.classList.add('hidden');
+      thermalCharge = 1.0; thermalCooldown = 0; thermalMode = 'whitehot';
+      setThermalVisuals('whitehot');
+      camera.fov = zoomFovs[gunnerZoomLevel];
+      camera.updateProjectionMatrix();
+    } else {
+      survivorHud.classList.remove('hidden');
+      gunnerHud.classList.add('hidden');
+      camera.fov = 58; camera.updateProjectionMatrix();
+    }
+  } else if (phase === 'ROUND_END') {
+    document.body.classList.remove('gunner-active');
+    if (document.pointerLockElement) document.exitPointerLock();
+    setThermalVisuals('color');
+    gunnerHud.classList.add('hidden');
+    survivorHud.classList.add('hidden');
+    roundEndModal.classList.remove('hidden');
+    suppression = 0;
+    camera.fov = 55; camera.updateProjectionMatrix();
+    const acWon = gameState.winner === 'ac130';
+    roundEndTitle.textContent = acWon ? 'AC-130 KAZANDI!' : 'SAKLANANLAR KAZANDI!';
+    roundEndTitle.style.color = acWon ? '#ff7b54' : '#3fb88d';
+    const alive = gameState.players.filter((p) => p.role === 'survivor' && p.alive);
+    roundEndSub.textContent = acWon
+      ? 'Tüm saklananlar etkisiz hale getirildi.'
+      : `${alive.length} kişi hayatta kaldı! (${gameState.fuel <= 0 ? 'Yakıt bitti' : 'Mühimmat bitti'})`;
+    if (roundScoreboard) {
+      roundScoreboard.innerHTML = gameState.players.map((p) => {
+        const cls = p.role === 'gunner' ? 'gunner' : (p.alive ? 'alive' : 'dead');
+        const status = p.role === 'gunner' ? `AC-130 · ${p.kills || 0} Leş` : (p.alive ? 'HAYATTA' : 'ELENDİ');
+        return `<div class="sb-row ${cls}"><span>${p.nick}${p.isBot ? ' (BOT)' : ''}</span><strong>${status}</strong></div>`;
+      }).join('');
+    }
+  }
+}
+
+function formatMMSS(sec) {
+  const s = Math.max(0, Math.ceil(sec));
+  return `${Math.floor(s / 60)}:${String(s % 60).padStart(2, '0')}`;
+}
+
+function renderLobbyList() {
+  lobbyPlayersList.innerHTML = gameState.players.map((p) => `
+    <div class="lp-item">
+      <span class="lp-dot" style="background:${p.appearance?.jacket || '#3fb88d'}"></span>
+      <span>${p.id === gameState.hostId ? '👑 ' : ''}${p.nick}${p.id === gameState.myId ? ' (Sen)' : ''}</span>
+      ${p.isBot ? '<span class="lp-bot">BOT</span>' : ''}
+    </div>
+  `).join('');
+}
+
+function updateHUD() {
+  const phase = gameState.phase;
+  const aliveSurvivors = gameState.players.filter((p) => p.role === 'survivor' && p.alive).length;
+  const totalSurvivors = Math.max(1, gameState.players.filter((p) => p.role === 'survivor').length);
+
+  if (phase === 'HIDE_AND_TAKEOFF') {
+    phaseLabel.textContent = 'AC-130 KALKIYOR — SAKLAN!';
+    phaseTimer.textContent = `${Math.ceil(gameState.timer)}s`;
+    transitEta.textContent = `${Math.ceil(gameState.timer)}s`;
+  } else if (phase === 'ACTIVE_COMBAT') {
+    phaseLabel.textContent = 'AC-130 MEYDANDA TURLUYOR';
+    phaseTimer.textContent = `${Math.ceil(gameState.fuel)}s`;
+    gunnerTimerEl.textContent = formatMMSS(gameState.fuel);
+  } else if (phase === 'ROUND_END') {
+    roundEndTimer.textContent = `Lobiye dönüş: ${Math.ceil(gameState.timer)}s`;
+  }
+
+  const fuelPct = Math.round((gameState.fuel / Math.max(1, gameState.fuelMax)) * 100);
+  fuelMiniFill.style.width = `${fuelPct}%`;
+  gunnerFuelPct.textContent = `%${fuelPct}`;
+
+  aliveCountEl.textContent = `${aliveSurvivors}/${totalSurvivors}`;
+  gunnerAliveEl.textContent = `${aliveSurvivors}`;
+
+  const me = gameState.players.find((p) => p.id === gameState.myId);
+  if (me) {
+    hpFill.style.width = `${me.hp}%`;
+    hpText.textContent = `${me.hp} HP`;
+    if (staminaFill) staminaFill.style.width = `${Math.round(stamina * 100)}%`;
+    const bHere = arena.getBuildingAt(myPos);
+    const cov = arena.hasOverheadCover(myPos);
+    coverBadge.classList.remove('safe', 'warn', 'danger');
+    if (bHere && bHere.collapsing) {
+      coverBadge.textContent = `🚨 ${bHere.label} ÇÖKÜYOR!! HEMEN ÇIK!`;
+      coverBadge.classList.add('danger');
+    } else if (bHere && bHere.collapsed) {
+      coverBadge.textContent = `ENKAZ (${bHere.label}) — AÇIK ALAN!`;
+    } else if (bHere && cov) {
+      if (bHere.pct < 75) {
+        coverBadge.textContent = `⚠️ ${bHere.label} HASARLI (%${bHere.pct}) — ÇÖKEBİLİR!`;
+        coverBadge.classList.add(bHere.pct < 38 ? 'danger' : 'warn');
+      } else {
+        coverBadge.textContent = `${bHere.label} · SIĞINAK (%${bHere.pct})`;
+        coverBadge.classList.add('safe');
+      }
+    } else {
+      coverBadge.textContent = 'AÇIK ALANDA!';
+    }
+  }
+
+  ammo30El.textContent = gameState.ammo['30mm'];
+  ammo105El.textContent = gameState.ammo['105mm'];
+  wpn30Card.classList.toggle('active', activeWeapon === '30mm');
+  wpn105Card.classList.toggle('active', activeWeapon === '105mm');
+  flirFfEl.textContent = activeWeapon === '30mm' ? 'FF 30' : 'FF 105';
+  const isReloading = weaponCooldown > 0.16;
+  flirStatusEl.textContent = isReloading ? `L1514  RLD ${weaponCooldown.toFixed(1)}s` : 'L1514  RDY';
+  flirStatusEl.classList.toggle('flir-reloading', isReloading);
+  gunnerZoomModeEl.textContent = zoomLabels[gunnerZoomLevel];
+  flirHdgEl.textContent = String(((Math.round(THREE.MathUtils.radToDeg(ac130.getOrbitAngle())) % 360) + 360) % 360).padStart(3, '0');
+
+  if (thermalBarFill) {
+    if (thermalCooldown > 0) {
+      thermalBarFill.style.width = `${Math.round((1 - thermalCooldown / MATCH.thermal.cooldownSec) * 100)}%`;
+      thermalBarFill.classList.add('overheat');
+      gunnerVisionEl.textContent = `COOL ${thermalCooldown.toFixed(1)}s`;
+    } else {
+      thermalBarFill.style.width = `${Math.round(thermalCharge * 100)}%`;
+      thermalBarFill.classList.remove('overheat');
+      gunnerVisionEl.textContent = thermalMode === 'whitehot' ? 'FLIR' : 'TV';
+    }
+  }
+}
+
+// ===== LOAD RIZE MAP & AC-130 =====
+const dracoLoader = new DRACOLoader();
+dracoLoader.setDecoderPath('https://cdn.jsdelivr.net/npm/three@0.170.0/examples/jsm/libs/draco/gltf/');
+const gltfLoader = new GLTFLoader();
+gltfLoader.setDRACOLoader(dracoLoader);
+
+loaderStatus.textContent = 'Rize haritası ve AC-130J yükleniyor...';
+let mapLoaded = false, acLoaded = false;
+function checkReady() {
+  if (mapLoaded && acLoaded) {
+    progressBar.style.width = '100%';
+    setTimeout(() => loaderEl.classList.add('done'), 250);
+  }
+}
+
+gltfLoader.load(`./assets/rize_map.glb?v=8`, (gltf) => {
+  const root = gltf.scene;
+  root.traverse((child) => {
+    if (!child.isMesh) return;
+    const bn = (child.name || '').replace(/\.?\d+$/, '');
+    if (bn === 'Black_Sea') { child.visible = false; return; }
+    const isTerrain = bn.includes('Terrain') || bn.includes('Coastal_Fill');
+    child.castShadow = !isTerrain;
+    child.receiveShadow = true;
+    const mats = Array.isArray(child.material) ? child.material : [child.material];
+    for (const m of mats) {
+      if (m?.map) m.map.anisotropy = Math.min(8, renderer.capabilities.getMaxAnisotropy());
+      if (bn.includes('RZV_CL') || bn.includes('RZV_Thresh') || bn === 'Rize_Roads' || bn === 'Rize_East_OSM_Roads') m.side = THREE.DoubleSide;
+    }
+  });
+  arena.hideReplacedStaticBuildings(root, Math.min(8, renderer.capabilities.getMaxAnisotropy()));
+  scene.add(root);
+
+  const shoreMask = buildShoreMaskTexture(renderer, root, SHORE_BOUNDS, 512);
+  if (shoreMask) {
+    oceanMat.uniforms.uShoreMap.value = shoreMask.texture;
+    oceanMat.uniforms.uHasShoreMap.value = 1.0;
+  }
+  mapLoaded = true; progressBar.style.width = acLoaded ? '95%' : '65%'; checkReady();
+});
+
+ac130.load(() => { acLoaded = true; loaderStatus.textContent = 'AC-130J Ghostrider hazır!'; progressBar.style.width = mapLoaded ? '95%' : '50%'; checkReady(); });
+
+net.connect(myProfile.nick, myProfile.appearance);
+
+// ===== UI EVENTS =====
+enterLobbyBtn.addEventListener('click', () => {
+  sfx.unlock(); sfx.playClick();
+  myProfile.nick = nickInput.value.trim() || 'Oyuncu53'; saveProfile();
+  const srv = serverInput.value.trim();
+  if (srv) net.connect(myProfile.nick, myProfile.appearance, srv);
+  else net.updateProfile(myProfile.nick, myProfile.appearance);
+  inEntryScreen = false;
+  entryModal.classList.add('hidden');
+  lobbyHud.classList.remove('hidden');
+});
+editCharBtn.addEventListener('click', () => { sfx.playClick(); inEntryScreen = true; lobbyHud.classList.add('hidden'); entryModal.classList.remove('hidden'); });
+if (copyInviteBtn) {
+  copyInviteBtn.addEventListener('click', () => {
+    sfx.playClick();
+    const url = window.location.origin + window.location.pathname;
+    if (navigator.clipboard?.writeText) {
+      navigator.clipboard.writeText(url).then(() => {
+        const old = copyInviteBtn.textContent;
+        copyInviteBtn.textContent = 'Kopyalandı!';
+        setTimeout(() => { copyInviteBtn.textContent = old; }, 1600);
+      }).catch(() => {});
+    }
+  });
+}
+rolePrefSelect.addEventListener('change', () => net.setPreferredRole(rolePrefSelect.value));
+startMatchBtn.addEventListener('click', () => { sfx.unlock(); sfx.playClick(); net.setPreferredRole(rolePrefSelect.value); net.startMatch(); });
+muteBtn.addEventListener('click', () => { sfx.unlock(); const n = !sfx.muted; sfx.setMuted(n); muteBtn.textContent = n ? '🔇' : '🔊'; });
+
+// ===== INPUT =====
+const keys = new Set();
+let draggingCam = false;
+let lastMouse = { x: 0, y: 0 };
+
+window.addEventListener('keydown', (e) => {
+  if (document.activeElement === nickInput || document.activeElement === serverInput) return;
+  const k = e.key.toLowerCase();
+  keys.add(k);
+  if (k === ' ' && myGrounded && (gameState.phase !== 'ACTIVE_COMBAT' || isMyRole('survivor'))) {
+    if (myProne) { myProne = false; } // Space stands up cleanly from prone!
+    else { myVelY = PLAYER.jumpVel; myGrounded = false; }
+  }
+  if ((k === 'z' || k === 'x') && !isGunnerNowPhase() && (gameState.phase === 'LOBBY' || gameState.phase === 'HIDE_AND_TAKEOFF' || gameState.phase === 'ACTIVE_COMBAT')) {
+    myProne = !myProne;
+    if (myProne) myCrouchToggle = false;
+    sfx.playClick();
+  }
+  if (k === 'c' && !isGunnerNowPhase() && (gameState.phase === 'LOBBY' || gameState.phase === 'HIDE_AND_TAKEOFF' || gameState.phase === 'ACTIVE_COMBAT')) {
+    myCrouchToggle = !myCrouchToggle;
+    if (myCrouchToggle) myProne = false;
+    sfx.playClick();
+  }
+  if (k === 'e' && !isGunnerNowPhase() && (gameState.phase === 'HIDE_AND_TAKEOFF' || gameState.phase === 'ACTIVE_COMBAT')) {
+    const toggled = arena.toggleNearestDoor(myPos);
+    if (toggled) { sfx.playClick(); net.sendDoorToggle(toggled.id, toggled.open); }
+  }
+  if (gameState.phase === 'HIDE_AND_TAKEOFF' && isMyRole('gunner') && k === 'v') {
+    transitCamIdx = (transitCamIdx + 1) % 3; manualTransitCam = true; sfx.playClick();
+  }
+  if (gameState.phase === 'ACTIVE_COMBAT' && isMyRole('gunner')) {
+    if (k === '1') { activeWeapon = '30mm'; updateHUD(); sfx.playClick(); }
+    else if (k === '2') { activeWeapon = '105mm'; updateHUD(); sfx.playClick(); }
+    else if (k === 't') {
+      if (thermalCooldown > 0) return;
+      thermalMode = thermalMode === 'whitehot' ? 'color' : 'whitehot';
+      setThermalVisuals(thermalMode); sfx.playClick();
+    }
+  }
+});
+window.addEventListener('keyup', (e) => keys.delete(e.key.toLowerCase()));
+window.addEventListener('blur', () => { keys.clear(); firingHeld = false; draggingCam = false; });
+renderer.domElement.addEventListener('contextmenu', (e) => e.preventDefault());
+
+renderer.domElement.addEventListener('pointerdown', (e) => {
+  if (inEntryScreen) return;
+  sfx.unlock();
+  if (gameState.phase === 'ACTIVE_COMBAT' && isMyRole('gunner')) {
+    if (e.button === 0) { firingHeld = true; tryFireGunner(); }
+    else if (e.button === 2) {
+      gunnerZoomLevel = (gunnerZoomLevel + 1) % zoomFovs.length;
+      camera.fov = zoomFovs[gunnerZoomLevel]; camera.updateProjectionMatrix();
+      updateHUD(); sfx.playClick();
+    }
+    return;
+  }
+  if (e.button === 0 || e.button === 2) {
+    draggingCam = true;
+    lastMouse = { x: e.clientX, y: e.clientY };
+    // Smooth first-person pointer lock for survivors!
+    if (!isMyRole('gunner') && (gameState.phase === 'HIDE_AND_TAKEOFF' || gameState.phase === 'ACTIVE_COMBAT') && renderer.domElement.requestPointerLock) {
+      try {
+        const pr = renderer.domElement.requestPointerLock();
+        if (pr && typeof pr.catch === 'function') pr.catch(() => {});
+      } catch {}
+    }
+  }
+});
+window.addEventListener('pointerup', () => { firingHeld = false; draggingCam = false; });
+
+window.addEventListener('pointermove', (e) => {
+  ndcMouse.x = (e.clientX / window.innerWidth) * 2 - 1;
+  ndcMouse.y = -(e.clientY / window.innerHeight) * 2 + 1;
+
+  if (gameState.phase === 'ACTIVE_COMBAT' && isMyRole('gunner')) {
+    // Smoothly slew center-locked camera gimbal across Rize plaza (never clips plane wing!)
+    gunnerAimOffset.set(ndcMouse.x * 1.45, ndcMouse.y * 1.05);
+    return;
+  }
+
+  if (document.pointerLockElement === renderer.domElement) {
+    camYaw -= e.movementX * 0.0028;
+    camPitch = THREE.MathUtils.clamp(camPitch + e.movementY * 0.0025, -1.25, 1.35);
+    return;
+  }
+
+  if (draggingCam) {
+    const dx = e.clientX - lastMouse.x, dy = e.clientY - lastMouse.y;
+    lastMouse = { x: e.clientX, y: e.clientY };
+    camYaw -= dx * 0.0055;
+    camPitch = THREE.MathUtils.clamp(camPitch + dy * 0.0045, -1.25, 1.35);
+  }
+});
+
+renderer.domElement.addEventListener('wheel', (e) => {
+  if (gameState.phase === 'ACTIVE_COMBAT' && isMyRole('gunner')) {
+    gunnerZoomLevel = THREE.MathUtils.clamp(gunnerZoomLevel + (e.deltaY > 0 ? -1 : 1), 0, zoomFovs.length - 1);
+    camera.fov = zoomFovs[gunnerZoomLevel]; camera.updateProjectionMatrix(); updateHUD();
+  }
+});
+
+window.addEventListener('resize', () => {
+  const w = window.innerWidth, h = window.innerHeight;
+  camera.aspect = w / h; camera.updateProjectionMatrix();
+  renderer.setSize(w, h); composer.setSize(w, h);
+  bloomPass.setSize(Math.floor(w / 2), Math.floor(h / 2)); // preserve half-res speed!
+});
+
+function isGunnerNowPhase() { return isMyRole('gunner'); }
+
+function tryFireGunner() {
+  if (gameState.phase !== 'ACTIVE_COMBAT' || !isMyRole('gunner') || weaponCooldown > 0) return;
+  const wDef = MATCH.weapons[activeWeapon];
+  if (gameState.ammo[activeWeapon] > 0) {
+    const origin = ac130.getMuzzlePosition(activeWeapon);
+    const tgt = gunnerAimPoint.clone().add(
+      new THREE.Vector3((Math.random() - 0.5) * wDef.spread * 2, 0, (Math.random() - 0.5) * wDef.spread * 2)
+    );
+    net.sendGunnerShot(activeWeapon, { x: origin.x, y: origin.y, z: origin.z }, { x: tgt.x, y: tgt.y, z: tgt.z });
+    weaponCooldown = wDef.cooldown;
+  }
+}
+
+// ===== MAIN LOOP =====
+const clock = new THREE.Clock();
+let poseTimer = 0, hudTimer = 0, orbitPreviewTime = 0;
+const moveVec = new THREE.Vector3(), tmpFocus = new THREE.Vector3();
+// Pre-allocated scratch vectors -> ZERO per-frame GC allocation stutter!
+const _fwd = new THREE.Vector3(), _right = new THREE.Vector3();
+const _rightVec = new THREE.Vector3(), _sideVec = new THREE.Vector3();
+const _desired = new THREE.Vector3(), _hitPoint = new THREE.Vector3();
+const _camTarget = new THREE.Vector3(), _rightLean = new THREE.Vector3();
+const _lookDir = new THREE.Vector3(), _lookTarget = new THREE.Vector3();
+const _arenaCenterVec = new THREE.Vector3(ARENA.center.x, ARENA.floorY, ARENA.center.z);
+
+function animate() {
+  requestAnimationFrame(animate);
+  const dt = Math.min(0.05, clock.getDelta());
+
+  skyMat.uniforms.uTime.value += dt;
+  oceanMat.uniforms.uTime.value += dt;
+  flirPass.uniforms.uTime.value += dt;
+  orbitPreviewTime += dt;
+
+  net.stepLocal(dt, arena, ac130);
+  physics.update(dt);
+  arena.update(dt);
+
+  const phase = gameState.phase;
+  const area = phase === 'LOBBY' ? 'lobby' : 'arena';
+  const isGunnerNow = isMyRole('gunner');
+
+  // TRUE 3D distance-gated engine audio: SILENT when far away at airport, roars only near Rize downtown!
+  if (phase === 'HIDE_AND_TAKEOFF') {
+    transitElapsed += dt;
+    const netElapsed = MATCH.hideAndTakeoffSec - gameState.timer;
+    if (Math.abs(netElapsed - transitElapsed) > 0.9) transitElapsed = THREE.MathUtils.lerp(transitElapsed, netElapsed, 0.12);
+    const prog = THREE.MathUtils.clamp(transitElapsed / MATCH.hideAndTakeoffSec, 0, 1);
+    ac130.updateTakeoffAndTransit(prog, dt);
+    const distAC = ac130.root.position.distanceTo(myPos);
+    const audible = distAC < 48 ? Math.pow(1 - distAC / 48, 1.5) * 0.72 : 0.0;
+    sfx.setEngineLevel(isGunnerNow ? 0.78 : audible);
+  } else if (phase === 'ACTIVE_COMBAT') {
+    ac130.updateOrbit(dt, (gameState.online && typeof gameState.orbitAngle === 'number') ? gameState.orbitAngle : null);
+    ac130.aimAt(gunnerAimPoint);
+    const distAC = ac130.root.position.distanceTo(myPos);
+    sfx.setEngineLevel(isGunnerNow ? 0.78 : THREE.MathUtils.clamp(1.22 - distAC / 13.5, 0.45, 0.92));
+  } else {
+    sfx.setEngineLevel(0);
+  }
+
+  // Survivor tension heartbeat + dramatic Low-HP blood & suppression tunnel-vision darkening!
+  const meLiveData = gameState.players.find((p) => p.id === gameState.myId);
+  const myHpVal = meLiveData ? meLiveData.hp : 100;
+  const lowHpFactor = (!isGunnerNow && phase === 'ACTIVE_COMBAT')
+    ? THREE.MathUtils.clamp((75 - myHpVal) / 60, 0, 1)
+    : 0;
+  if (phase === 'ACTIVE_COMBAT' && !isGunnerNow) {
+    const exposed = !arena.hasOverheadCover(myPos);
+    const fear = Math.max(suppression, lowHpFactor * 0.95, exposed ? 0.36 : 0.12);
+    sfx.playHeartbeat(fear);
+  }
+
+  // Decay suppression effect smoothly + combine with persistent Low-HP pulsing crimson darkening!
+  suppression = Math.max(0, suppression - dt * 0.28);
+  suppressionOverlay.style.opacity = isGunnerNow ? '0' : String(Math.min(0.95, suppression * 0.95));
+  if (lowHpOverlay) {
+    const pulse = lowHpFactor > 0.35 ? (0.78 + 0.22 * Math.sin(orbitPreviewTime * (4.5 + lowHpFactor * 5.0))) : 1.0;
+    lowHpOverlay.style.opacity = isGunnerNow ? '0' : String(Math.min(0.94, lowHpFactor * pulse));
+  }
+
+  // Local player movement
+  const meMesh = playerMeshes.get(gameState.myId);
+  const meData = gameState.players.find((p) => p.id === gameState.myId);
+  const canWalk = !inEntryScreen && (phase === 'LOBBY' || ((phase === 'HIDE_AND_TAKEOFF' || phase === 'ACTIVE_COMBAT') && !isGunnerNow && meData?.alive));
+
+  let moveSpeed = 0;
+  const crouch = (myCrouchToggle || keys.has('control')) && !myProne;
+  const targetLean = (!isGunnerNow && canWalk) ? ((keys.has('v') ? 1 : 0) - (keys.has('q') ? 1 : 0)) : 0;
+  leanVal += (targetLean - leanVal) * Math.min(1, dt * 12);
+  if (stanceBadge) {
+    stanceBadge.textContent = myProne ? 'YATIK [Z]' : (crouch ? 'EĞİLİK [C]' : 'AYAKTA');
+    stanceBadge.classList.toggle('prone', myProne);
+    stanceBadge.classList.toggle('crouch', crouch);
+  }
+  if (canWalk) {
+    _fwd.set(-Math.sin(camYaw), 0, -Math.cos(camYaw));
+    _right.set(Math.cos(camYaw), 0, -Math.sin(camYaw));
+    moveVec.set(0, 0, 0);
+    if (keys.has('w')) moveVec.add(_fwd);
+    if (keys.has('s')) moveVec.sub(_fwd);
+    if (keys.has('d')) moveVec.add(_right);
+    if (keys.has('a')) moveVec.sub(_right);
+    if (moveVec.lengthSq() > 0) {
+      moveVec.normalize();
+      const wantsSprint = keys.has('shift') && !crouch && !myProne && stamina > 0.05;
+      if (wantsSprint) stamina = Math.max(0, stamina - dt * 0.28);
+      else stamina = Math.min(1, stamina + dt * 0.18);
+      moveSpeed = myProne ? PLAYER.proneSpeed : (crouch ? PLAYER.crouchSpeed : (wantsSprint ? PLAYER.sprintSpeed : PLAYER.walkSpeed));
+      myPos.addScaledVector(moveVec, moveSpeed * dt);
+      myYaw = Math.atan2(-moveVec.x, -moveVec.z);
+      if (myGrounded && !myProne) {
+        stepAccum += dt * (wantsSprint ? 3.2 : (crouch ? 1.5 : 2.2));
+        if (stepAccum >= 1.0) { stepAccum = 0; sfx.playFootstep(wantsSprint, crouch); }
+      }
+    } else {
+      stamina = Math.min(1, stamina + dt * 0.28);
+      stepAccum = 0.7;
+    }
+    myVelY -= PLAYER.gravity * dt;
+    myPos.y += myVelY * dt;
+    const floorY = arena.getFloorY(myPos.x, myPos.z, area);
+    if (myPos.y <= floorY) {
+      // Smoothly climb marble mosque steps & slopes with zero snappy bounce!
+      myPos.y = myGrounded ? THREE.MathUtils.lerp(myPos.y, floorY, Math.min(1, dt * 20)) : floorY;
+      myVelY = 0;
+      myGrounded = true;
+    } else if (myGrounded && Math.abs(myPos.y - floorY) < 0.032) {
+      myPos.y = THREE.MathUtils.lerp(myPos.y, floorY, Math.min(1, dt * 20));
+    }
+    arena.resolveCollision(myPos, area);
+
+    poseTimer += dt;
+    if (poseTimer >= 0.065) {
+      poseTimer = 0;
+      net.sendPlayerPose({ x: myPos.x, y: myPos.y, z: myPos.z, rotY: myYaw, crouch, prone: myProne, speed: moveSpeed });
+    }
+  }
+
+  // Thermal battery & cooldown
+  if (phase === 'ACTIVE_COMBAT' && isGunnerNow) {
+    if (thermalCooldown > 0) {
+      thermalCooldown = Math.max(0, thermalCooldown - dt);
+      if (thermalCooldown === 0) thermalCharge = 1.0;
+    } else if (thermalMode === 'whitehot') {
+      thermalCharge = Math.max(0, thermalCharge - dt / MATCH.thermal.maxDurationSec);
+      if (thermalCharge <= 0) {
+        thermalMode = 'color';
+        thermalCooldown = MATCH.thermal.cooldownSec;
+        setThermalVisuals('color');
+      }
+    } else {
+      thermalCharge = Math.min(1.0, thermalCharge + (dt / MATCH.thermal.maxDurationSec) * MATCH.thermal.rechargeRate);
+    }
+  }
+
+  arena.updateRoofCutaway(myPos, isGunnerNow || phase === 'LOBBY');
+
+  // Keep body.gunner-active synchronized to hide OS cursor strictly in gunner mode
+  document.body.classList.toggle('gunner-active', isGunnerNow && phase === 'ACTIVE_COMBAT');
+
+  if (meMesh && meData?.alive && !(isGunnerNow && phase !== 'LOBBY' && phase !== 'ROUND_END')) {
+    const isFPS = !inEntryScreen && !isGunnerNow && (phase === 'HIDE_AND_TAKEOFF' || phase === 'ACTIVE_COMBAT');
+    meMesh.bodyRoot.visible = !isFPS; // Hide own body in 1st-person so camera never clips inside head!
+    meMesh.getLabelSprite().visible = !isFPS && !isGunnerNow;
+    meMesh.group.position.copy(myPos);
+    meMesh.group.rotation.y = isFPS ? camYaw : myYaw;
+    meMesh.updateAnim(dt, moveSpeed, crouch, myGrounded, camPitch, myProne, leanVal);
+  }
+  for (const p of gameState.players) {
+    if (p.id === gameState.myId) continue;
+    const ch = playerMeshes.get(p.id);
+    if (!ch || !p.alive) continue;
+    const tgt = remoteTargets.get(p.id);
+    if (tgt) {
+      const k = Math.min(1, dt * 14);
+      ch.group.position.x += (tgt.x - ch.group.position.x) * k;
+      ch.group.position.y += (tgt.y - ch.group.position.y) * k;
+      ch.group.position.z += (tgt.z - ch.group.position.z) * k;
+      let dAng = tgt.rotY - ch.group.rotation.y;
+      while (dAng > Math.PI) dAng -= Math.PI * 2;
+      while (dAng < -Math.PI) dAng += Math.PI * 2;
+      ch.group.rotation.y += dAng * k;
+    }
+    ch.updateAnim(dt, p.speed || 0, p.crouch || false, true, 0, p.prone || false);
+  }
+
+  weaponCooldown = Math.max(0, weaponCooldown - dt);
+  if (firingHeld) tryFireGunner();
+
+  // ===== CAMERA =====
+  if (inEntryScreen) {
+    // Open elevated showcase framing the brand-new Çay Bardağı Lobby Terrace + welcome arch + TeaTower behind
+    const sway = Math.sin(orbitPreviewTime * 0.24) * 0.42;
+    camera.position.set(
+      LOBBY.center.x + sway,
+      LOBBY.floorY + 0.40,
+      LOBBY.center.z - 0.88
+    );
+    camera.lookAt(LOBBY.center.x, LOBBY.floorY + 0.08, LOBBY.center.z + 0.48);
+    tmpFocus.set(LOBBY.center.x, 0, LOBBY.center.z);
+  } else if (phase === 'HIDE_AND_TAKEOFF' && isGunnerNow) {
+    // Silky-smooth steady world-space Gunner EO/IR camera gliding from Rize-Artvin Airport straight onto Rize plaza!
+    const tState = ac130.getTransitCamState();
+    camera.position.copy(tState.pos);
+    camera.lookAt(tState.look);
+    if (transitCamName) transitCamName.textContent = 'EO/IR TOPÇU KAMERASI';
+    tmpFocus.copy(tState.look);
+  } else if (phase === 'ACTIVE_COMBAT' && isGunnerNow) {
+    // Clear below-orbit EO/IR gimbal smoothly rotating toward mouse-driven plaza aim target!
+    const gPos = ac130.getGunnerCameraPos();
+    camera.position.copy(gPos);
+
+    // Map screen-offset into orbit-relative Right / Forward vectors so aiming feels totally natural!
+    _rightVec.subVectors(_arenaCenterVec, gPos);
+    _rightVec.y = 0; _rightVec.normalize();
+    _sideVec.set(-_rightVec.z, 0, _rightVec.x);
+    _desired.copy(_arenaCenterVec)
+      .addScaledVector(_sideVec, gunnerAimOffset.x * 1.15)
+      .addScaledVector(_rightVec, gunnerAimOffset.y * 1.15);
+
+    gunnerLookTarget.lerp(_desired, Math.min(1, dt * 8.0));
+    camera.lookAt(gunnerLookTarget);
+
+    // Center reticle raycasts straight onto the arena ground (snapped to exact street/step elevation!)
+    raycaster.setFromCamera(centerNDC, camera);
+    if (raycaster.ray.intersectPlane(aimGroundPlane, _hitPoint)) {
+      _hitPoint.y = arena.getFloorY(_hitPoint.x, _hitPoint.z, 'arena');
+      gunnerAimPoint.copy(_hitPoint);
+    }
+    blastRing.visible = true;
+    blastRing.position.set(gunnerAimPoint.x, gunnerAimPoint.y + 0.015, gunnerAimPoint.z);
+    blastRing.scale.setScalar(MATCH.weapons[activeWeapon].blastRadius);
+    blastRing.material.color.set(activeWeapon === '105mm' ? '#fb923c' : '#e2f5ee');
+    tmpFocus.set(ARENA.center.x, 0, ARENA.center.z);
+  } else if (phase === 'ROUND_END') {
+    blastRing.visible = false;
+    const ang = orbitPreviewTime * 0.22;
+    camera.position.set(ARENA.center.x + Math.sin(ang) * 2.1, ARENA.floorY + 1.05, ARENA.center.z + Math.cos(ang) * 2.1);
+    camera.lookAt(ARENA.center.x, ARENA.floorY + 0.12, ARENA.center.z);
+    tmpFocus.set(ARENA.center.x, 0, ARENA.center.z);
+  } else if (phase === 'LOBBY') {
+    const dist = 0.42;
+    const floorHere = arena.getFloorY(myPos.x, myPos.z, area);
+    _camTarget.set(myPos.x, myPos.y + PLAYER.height * 0.78, myPos.z);
+    if (camPitch < 0) _camTarget.y += Math.sin(-camPitch) * 0.35;
+    camera.position.set(
+      _camTarget.x + Math.sin(camYaw) * Math.cos(camPitch) * dist,
+      Math.max(floorHere + 0.015, _camTarget.y + Math.sin(camPitch) * dist),
+      _camTarget.z + Math.cos(camYaw) * Math.cos(camPitch) * dist
+    );
+    camera.lookAt(_camTarget);
+    tmpFocus.set(myPos.x, 0, myPos.z);
+  } else {
+    // True FIRST-PERSON (FPS) camera with Stand / Crouch / Prone (Z) + Tactical Lean (Q/V) + Sprint FOV kick!
+    const bob = moveSpeed > 0.03 ? Math.sin(orbitPreviewTime * (moveSpeed > 0.30 ? 15 : 10)) * (myProne ? 0.0008 : 0.0018) : 0;
+    const eyeH = (myProne ? PLAYER.height * 0.22 : (crouch ? PLAYER.height * 0.54 : PLAYER.height * 0.86)) + bob;
+    _rightLean.set(Math.cos(camYaw), 0, -Math.sin(camYaw));
+    camera.position.set(myPos.x, myPos.y + eyeH, myPos.z).addScaledVector(_rightLean, leanVal * 0.012);
+    _lookDir.set(
+      -Math.sin(camYaw) * Math.cos(camPitch),
+      Math.sin(-camPitch),
+      -Math.cos(camYaw) * Math.cos(camPitch)
+    );
+    _lookTarget.copy(camera.position).add(_lookDir);
+    camera.lookAt(_lookTarget);
+    camera.rotateZ(-leanVal * 0.13);
+    const targetFov = moveSpeed > 0.32 ? 63 : (crouch ? 56 : 58);
+    if (Math.abs(camera.fov - targetFov) > 0.05) {
+      camera.fov += (targetFov - camera.fov) * Math.min(1, dt * 8);
+      camera.updateProjectionMatrix();
+    }
+    tmpFocus.set(myPos.x, 0, myPos.z);
+  }
+  if (fpsDot) fpsDot.classList.toggle('hidden', inEntryScreen || isGunnerNow || !(phase === 'HIDE_AND_TAKEOFF' || phase === 'ACTIVE_COMBAT'));
+
+  if (screenShake > 0.005) {
+    camera.position.x += (Math.random() - 0.5) * screenShake * 0.08;
+    camera.position.y += (Math.random() - 0.5) * screenShake * 0.08;
+    screenShake = Math.max(0, screenShake - dt * 2.2);
+  }
+
+  if (hitmarkerTimer > 0) {
+    hitmarkerTimer -= dt;
+    hitmarkerEl.classList.remove('hidden');
+    hitmarkerEl.classList.toggle('kill', hitmarkerKill);
+  } else {
+    hitmarkerEl.classList.add('hidden');
+    hitmarkerEl.classList.remove('kill');
+    hitmarkerKill = false;
+  }
+
+  // Adaptive crisp shadow frustum: razor-sharp 2.6m close shadows on ground/lobby, wider 4.8m for aerial AC-130!
+  const desiredSH = (phase === 'ACTIVE_COMBAT' && isGunnerNow) ? 4.8 : (phase === 'HIDE_AND_TAKEOFF' && isGunnerNow ? 6.5 : 2.6);
+  if (Math.abs(sunLight.shadow.camera.right - desiredSH) > 0.1) {
+    sunLight.shadow.camera.left = -desiredSH;
+    sunLight.shadow.camera.right = desiredSH;
+    sunLight.shadow.camera.top = desiredSH;
+    sunLight.shadow.camera.bottom = -desiredSH;
+    sunLight.shadow.camera.updateProjectionMatrix();
+  }
+  skyMesh.position.copy(camera.position);
+  sunLight.target.position.copy(tmpFocus);
+  sunLight.position.copy(tmpFocus).addScaledVector(sunDir, 18);
+
+  hudTimer += dt;
+  if (hudTimer >= 0.1) { hudTimer = 0; updateHUD(); }
+
+  // Update interactive door prompt (`[E] Şeyh Camii Kapısını Aç`)
+  if (interactPrompt) {
+    const promptTxt = (!isGunnerNow && (phase === 'HIDE_AND_TAKEOFF' || phase === 'ACTIVE_COMBAT'))
+      ? arena.getNearestDoorPrompt(myPos)
+      : '';
+    if (promptTxt) {
+      interactPrompt.textContent = promptTxt;
+      interactPrompt.classList.remove('hidden');
+    } else {
+      interactPrompt.classList.add('hidden');
+    }
+  }
+
+  // Update Survivor Tactical Radar Minimap
+  if (radarCtx && !isGunnerNow && (phase === 'HIDE_AND_TAKEOFF' || phase === 'ACTIVE_COMBAT')) {
+    drawRadar(dt);
+  }
+
+  // Update real-time planar mirror reflection on the Black Sea every 2nd frame (skipped in thermal FLIR!)
+  reflFrame++;
+  if (!thermalMgr.isActive() && !(isGunnerNow && phase === 'ACTIVE_COMBAT') && camera.position.y > WATER_Y + 0.02 && (reflFrame % 2 === 0)) {
+    reflCamera.fov = camera.fov;
+    reflCamera.aspect = camera.aspect;
+    reflCamera.near = camera.near;
+    reflCamera.far = camera.far;
+    reflCamera.updateProjectionMatrix();
+
+    reflCamera.position.set(camera.position.x, 2 * WATER_Y - camera.position.y, camera.position.z);
+    camera.getWorldDirection(reflLookDir);
+    reflLookPt.set(
+      camera.position.x + reflLookDir.x * 100,
+      2 * WATER_Y - (camera.position.y + reflLookDir.y * 100),
+      camera.position.z + reflLookDir.z * 100
+    );
+    reflCamera.up.set(0, 1, 0);
+    reflCamera.lookAt(reflLookPt);
+    reflCamera.updateMatrixWorld();
+
+    reflMatrix.multiplyMatrices(reflCamera.projectionMatrix, reflCamera.matrixWorldInverse);
+    oceanMat.uniforms.uReflMatrix.value.copy(reflMatrix);
+
+    const prevRT = renderer.getRenderTarget();
+    const prevShadow = renderer.shadowMap.enabled;
+    const prevSkyVis = skyMesh.visible;
+    const prevBg = scene.background;
+    const prevClips = renderer.clippingPlanes;
+    const prevAlpha = renderer.getClearAlpha();
+    renderer.getClearColor(reflPrevClear);
+
+    // Render ONLY 3D geometry above WATER_Y with alpha=0 transparent sky!
+    // Guarantees ZERO dark-blue rectangular border box AND 3x faster reflection pass!
+    oceanMesh.visible = false;
+    skyMesh.visible = false;
+    scene.background = null;
+    renderer.shadowMap.enabled = false;
+    renderer.clippingPlanes = [reflClipPlane];
+    renderer.setRenderTarget(reflTarget);
+    renderer.setClearColor(reflClearColor, 0.0);
+    renderer.clear();
+    renderer.render(scene, reflCamera);
+
+    renderer.setRenderTarget(prevRT);
+    renderer.setClearColor(reflPrevClear, prevAlpha);
+    renderer.clippingPlanes = prevClips;
+    renderer.shadowMap.enabled = prevShadow;
+    scene.background = prevBg;
+    skyMesh.visible = prevSkyVis;
+    oceanMesh.visible = true;
+  }
+
+  composer.render();
+}
+
+function drawRadar(dt) {
+  const ctx = radarCtx, w = radarCanvas.width, h = radarCanvas.height;
+  ctx.clearRect(0, 0, w, h);
+  ctx.fillStyle = 'rgba(6, 16, 22, 0.92)';
+  ctx.fillRect(0, 0, w, h);
+
+  const b = ARENA.bounds;
+  const pad = 10;
+  const mx = (x) => pad + ((x - b.minX) / (b.maxX - b.minX)) * (w - pad * 2);
+  const mz = (z) => pad + ((z - b.minZ) / (b.maxZ - b.minZ)) * (h - pad * 2);
+
+  // Subtle radar rings
+  ctx.strokeStyle = 'rgba(63, 184, 141, 0.18)';
+  ctx.lineWidth = 1;
+  for (const r of [28, 52, 74]) {
+    ctx.beginPath(); ctx.arc(w / 2, h / 2, r, 0, Math.PI * 2); ctx.stroke();
+  }
+
+  // Draw Kuyumcular Sokağı pedestrian street axis
+  if (ARENA.kuyumcularWest && ARENA.kuyumcularEast) {
+    ctx.strokeStyle = 'rgba(235, 195, 120, 0.42)';
+    ctx.lineWidth = 7;
+    ctx.beginPath();
+    ctx.moveTo(mx(ARENA.kuyumcularWest.x), mz(ARENA.kuyumcularWest.z));
+    ctx.lineTo(mx(ARENA.kuyumcularEast.x), mz(ARENA.kuyumcularEast.z));
+    ctx.stroke();
+    ctx.lineWidth = 1;
+  }
+
+  // Draw ALL 8 real enterable destructible buildings (live collapse state!)
+  const bStates = arena.getBuildingStates();
+  const blds = [
+    [ARENA.mosque, 'CAMİ', bStates.mosque],
+    [ARENA.restaurant, 'REST', bStates.restaurant],
+    [ARENA.cayhane, 'ÇAY', bStates.cayhane],
+    [ARENA.toki, 'TOKİ', bStates.toki],
+    [ARENA.ziraat, 'ZİR', bStates.ziraat],
+    [ARENA.belediye, 'BEL', bStates.belediye],
+    ...(ARENA.pafuli ? [[ARENA.pafuli, 'PAF', bStates.pafuli]] : []),
+    ...(ARENA.altinzade ? [[ARENA.altinzade, 'ALT', bStates.altinzade]] : []),
+  ];
+  ctx.font = 'bold 8px sans-serif';
+  ctx.textAlign = 'center';
+  for (const [bl, lbl, st] of blds) {
+    const x = mx(bl.x - bl.w / 2), z = mz(bl.z - bl.d / 2);
+    const bw = Math.max(8, ((bl.w) / (b.maxX - b.minX)) * (w - pad * 2));
+    const bd = Math.max(8, ((bl.d) / (b.maxZ - b.minZ)) * (h - pad * 2));
+    const destroyed = st && (st.collapsed || st.collapsing);
+    const damaged = st && !destroyed && st.hp < st.maxHp * 0.75;
+    ctx.fillStyle = destroyed ? 'rgba(153, 27, 27, 0.55)' : (damaged ? 'rgba(217, 119, 6, 0.45)' : 'rgba(110, 140, 155, 0.38)');
+    ctx.fillRect(x, z, bw, bd);
+    ctx.strokeStyle = destroyed ? 'rgba(248, 113, 113, 0.85)' : 'rgba(180, 215, 225, 0.45)';
+    ctx.strokeRect(x, z, bw, bd);
+    if (destroyed) {
+      ctx.beginPath(); ctx.moveTo(x + 2, z + 2); ctx.lineTo(x + bw - 2, z + bd - 2);
+      ctx.moveTo(x + bw - 2, z + 2); ctx.lineTo(x + 2, z + bd - 2); ctx.stroke();
+    }
+    ctx.fillStyle = destroyed ? '#fca5a5' : 'rgba(220, 240, 245, 0.85)';
+    ctx.fillText(lbl, x + bw / 2, z + bd / 2 + 3);
+  }
+
+  // Recent explosion pings
+  for (let i = radarPings.length - 1; i >= 0; i--) {
+    const pg = radarPings[i];
+    pg.age += dt;
+    if (pg.age > 2.4) { radarPings.splice(i, 1); continue; }
+    const u = pg.age / 2.4;
+    ctx.strokeStyle = `rgba(255, 110, 40, ${1 - u})`;
+    ctx.lineWidth = 2;
+    ctx.beginPath();
+    ctx.arc(mx(pg.x), mz(pg.z), 3 + u * (pg.heavy ? 18 : 10), 0, Math.PI * 2);
+    ctx.stroke();
+  }
+
+  // AC-130 orbiting direction indicator along radar rim
+  const acDir = Math.atan2(ac130.root.position.z - ARENA.center.z, ac130.root.position.x - ARENA.center.x);
+  const rx = w / 2 + Math.cos(acDir) * (w / 2 - 11);
+  const rz = h / 2 + Math.sin(acDir) * (h / 2 - 11);
+  ctx.fillStyle = '#ff6b35';
+  ctx.beginPath(); ctx.arc(rx, rz, 4.5, 0, Math.PI * 2); ctx.fill();
+  ctx.strokeStyle = 'rgba(255, 107, 53, 0.35)';
+  ctx.beginPath(); ctx.moveTo(rx, rz); ctx.lineTo(w / 2, h / 2); ctx.stroke();
+
+  // Friendly survivor dots
+  for (const p of gameState.players) {
+    if (p.role !== 'survivor' || !p.alive) continue;
+    const isMe = p.id === gameState.myId;
+    ctx.fillStyle = isMe ? '#4ade80' : '#38bdf8';
+    ctx.beginPath();
+    ctx.arc(mx(isMe ? myPos.x : p.x), mz(isMe ? myPos.z : p.z), isMe ? 4 : 2.6, 0, Math.PI * 2);
+    ctx.fill();
+  }
+}
+
+animate();

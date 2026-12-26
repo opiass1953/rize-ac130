@@ -1,0 +1,5 @@
+node_modules/
+tools/dem_cache/
+tools/__pycache__/
+*.pyc
+.DS_Store

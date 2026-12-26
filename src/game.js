@@ -438,6 +438,7 @@ let myPos = new THREE.Vector3(LOBBY.spawns[0].x, LOBBY.floorY, LOBBY.spawns[0].z
 let myVelY = 0, myGrounded = true;
 let myYaw = Math.PI, camYaw = Math.PI, camPitch = 0.28;
 let screenShake = 0;
+let overheadSway = 0;
 let suppression = 0;
 let stamina = 1.0;
 let myProne = false;
@@ -1476,17 +1477,18 @@ function animate() {
     ac130.aimAt(gunnerAimPoint);
     const distAC = ac130.root.position.distanceTo(myPos);
     sfx.setEngineLevel(isGunnerNow ? 0.85 : THREE.MathUtils.clamp(1.48 - distAC / 13.5, 0.72, 1.25));
-    // Continuous low-frequency overhead turboprop rumble camera shake for survivors!
+    // Gentle low-frequency camera sway as the AC-130 passes overhead (ZERO positional world-shake!)
     if (!isGunnerNow && !inEntryScreen) {
       const horizDist = Math.hypot(ac130.root.position.x - myPos.x, ac130.root.position.z - myPos.z);
       const passFactor = THREE.MathUtils.clamp(1.0 - horizDist / 11.5, 0, 1);
-      const shelterMul = arena.hasOverheadCover(myPos) ? 0.45 : 1.0;
-      const rumble = passFactor * 0.22 * shelterMul;
-      if (rumble > 0.02) {
-        screenShake = Math.max(screenShake, rumble);
-      }
+      const shelterMul = arena.hasOverheadCover(myPos) ? 0.35 : 1.0;
+      const targetSway = passFactor * shelterMul;
+      overheadSway += (targetSway - overheadSway) * Math.min(1, dt * 3.0);
+    } else {
+      overheadSway = Math.max(0, overheadSway - dt * 3.0);
     }
   } else {
+    overheadSway = Math.max(0, overheadSway - dt * 3.0);
     sfx.setEngineLevel(0);
   }
 
@@ -1829,9 +1831,16 @@ function animate() {
     }
   }
 
+  if (overheadSway > 0.005 && !isGunnerNow && !inEntryScreen) {
+    // Subtle smooth angular camera sway only (feels like distant heavy prop wash without shaking the world!)
+    camera.rotation.z += Math.sin(orbitPreviewTime * 3.4) * overheadSway * 0.009;
+    camera.rotation.x += Math.cos(orbitPreviewTime * 2.5) * overheadSway * 0.004;
+  }
+
   if (screenShake > 0.005) {
-    camera.position.x += (Math.random() - 0.5) * screenShake * 0.08;
-    camera.position.y += (Math.random() - 0.5) * screenShake * 0.08;
+    const posAmp = isGunnerNow ? 0.08 : 0.012; // subtle for FPS survivors, punchy for gunner!
+    camera.position.x += (Math.random() - 0.5) * screenShake * posAmp;
+    camera.position.y += (Math.random() - 0.5) * screenShake * posAmp;
     screenShake = Math.max(0, screenShake - dt * 2.2);
   }
 

@@ -339,7 +339,7 @@ input[type="text"]:focus, select:focus { border-color: var(--accent); }
   pointer-events: none;
 }
 .pointer-lock-hint {
-  position: fixed; top: 76px; left: 50%; transform: translateX(-50%); z-index: 45;
+  position: fixed; top: 116px; left: 50%; transform: translateX(-50%); z-index: 45;
   padding: 6px 14px; border-radius: 999px; font-size: 0.78rem; font-weight: 600;
   color: #e2e8f0; border-color: rgba(255, 255, 255, 0.28); letter-spacing: 0.02em;
   pointer-events: none; white-space: nowrap;

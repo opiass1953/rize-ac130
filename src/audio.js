@@ -1,12 +1,23 @@
 // Gritty, Realistic Combat-Footage Procedural Web Audio Engine
 // - Zero cartoon oscillators/lasers: built from filtered brown/pink noise, real impulse convolution reverb,
 //   analog soft-clipping microphone saturation, and authentic mechanical noise transients.
+const AUDIO_STORAGE_KEY = 'rize_audio_settings_v1';
+const DEFAULT_AUDIO_SETTINGS = {
+  master: 1.0,
+  engine: 1.0,
+  weapons: 1.0,
+  ambience: 1.0,
+  sfx: 1.0,
+  muted: false,
+};
+
 class SoundEngine {
   constructor() {
     this.ctx = null;
     this.master = null;
     this.reverb = null;
     this.shaper = null;
+    this.buses = { weapons: null, engine: null, ambience: null, sfx: null };
     this.engineGain = null;
     this.oceanGain = null;
     this.oceanSwellLP = null;
@@ -21,9 +32,63 @@ class SoundEngine {
     this.pinkBuf = null;
     this.brownBuf = null;
     this.whiteBuf = null;
-    this.muted = false;
+    this.settings = { ...DEFAULT_AUDIO_SETTINGS };
+    try {
+      const saved = JSON.parse(localStorage.getItem(AUDIO_STORAGE_KEY) || 'null');
+      if (saved && typeof saved === 'object') {
+        for (const k of ['master', 'engine', 'weapons', 'ambience', 'sfx']) {
+          if (typeof saved[k] === 'number' && Number.isFinite(saved[k])) {
+            this.settings[k] = Math.max(0, Math.min(1, saved[k]));
+          }
+        }
+        if (typeof saved.muted === 'boolean') this.settings.muted = saved.muted;
+      }
+    } catch {}
+    this.muted = this.settings.muted;
     this.lastHeartbeat = 0;
     this.lastBreath = 0;
+  }
+
+  saveSettings() {
+    try { localStorage.setItem(AUDIO_STORAGE_KEY, JSON.stringify(this.settings)); } catch {}
+  }
+
+  getSettings() {
+    return { ...this.settings };
+  }
+
+  bus(name) {
+    return this.buses[name] || this.master;
+  }
+
+  applyVolumes(immediate = false) {
+    if (!this.ctx || !this.master) return;
+    const t = this.ctx.currentTime;
+    const targetMaster = this.muted ? 0 : this.settings.master * 0.62;
+    if (immediate) this.master.gain.value = targetMaster;
+    else this.master.gain.setTargetAtTime(targetMaster, t, 0.03);
+    for (const k of ['weapons', 'engine', 'ambience', 'sfx']) {
+      const node = this.buses[k];
+      if (!node) continue;
+      const v = Math.max(0, Math.min(1, this.settings[k]));
+      if (immediate) node.gain.value = v;
+      else node.gain.setTargetAtTime(v, t, 0.03);
+    }
+  }
+
+  setVolume(key, value) {
+    if (!(key in DEFAULT_AUDIO_SETTINGS) || key === 'muted') return;
+    this.settings[key] = Math.max(0, Math.min(1, Number(value) || 0));
+    this.saveSettings();
+    this.applyVolumes(false);
+  }
+
+  resetSettings() {
+    this.settings = { ...DEFAULT_AUDIO_SETTINGS };
+    this.muted = false;
+    this.saveSettings();
+    this.applyVolumes(false);
+    return this.getSettings();
   }
 
   createSaturationCurve(amount = 18) {
@@ -88,6 +153,15 @@ class SoundEngine {
     this.reverbGain.connect(this.shaper);
     this.shaper.connect(comp);
     comp.connect(this.ctx.destination);
+
+    // Dedicated category GainNode buses for live mixer settings
+    for (const k of ['weapons', 'engine', 'ambience', 'sfx']) {
+      const g = this.ctx.createGain();
+      g.gain.value = this.settings[k];
+      g.connect(this.master);
+      this.buses[k] = g;
+    }
+    this.applyVolumes(true);
 
     // Pre-generate 3s White, Pink & Brown noise buffers
     const sr = this.ctx.sampleRate;
@@ -155,7 +229,7 @@ class SoundEngine {
 
     engLP.connect(beatGain);
     beatGain.connect(this.engineGain);
-    this.engineGain.connect(this.master);
+    this.engineGain.connect(this.bus('engine'));
 
     // Gentle, realistic Karadeniz (Black Sea) coastal wave soundscape (ZERO harsh hiss!)
     // Layer 1: Deep rolling swell (slow brown noise with ~9.5s ocean surge LFO)
@@ -231,7 +305,7 @@ class SoundEngine {
     breezeGain.connect(this.oceanGain);
     breezeSrc.start(0, 0.7);
 
-    this.oceanGain.connect(this.master);
+    this.oceanGain.connect(this.bus('ambience'));
 
     // Crisp, airy, ZERO-bass-fatigue Karadeniz rain soundscape (no muddy subwoofer drone!)
     this.rainGain = this.ctx.createGain();
@@ -270,7 +344,7 @@ class SoundEngine {
     this.rainShimmerGain.connect(this.rainGain);
     shimSrc.start(0, 0.9);
 
-    this.rainGain.connect(this.master);
+    this.rainGain.connect(this.bus('ambience'));
 
     // Eerie Karadeniz storm wind soundscape (soft modulated whistle, zero harshness!)
     this.windGain = this.ctx.createGain();
@@ -296,7 +370,7 @@ class SoundEngine {
     this.windBP.connect(windBody);
     windBody.connect(this.windGain);
     windSrc.start(0, 1.5);
-    this.windGain.connect(this.master);
+    this.windGain.connect(this.bus('ambience'));
   }
 
   setRainLevel(level, indoors = false) {
@@ -334,8 +408,10 @@ class SoundEngine {
   }
 
   setMuted(m) {
-    this.muted = m;
-    if (this.master) this.master.gain.value = m ? 0 : 0.62;
+    this.muted = Boolean(m);
+    this.settings.muted = this.muted;
+    this.saveSettings();
+    this.applyVolumes(false);
   }
 
   setEngineLevel(level) {
@@ -368,7 +444,7 @@ class SoundEngine {
     const cg = this.ctx.createGain();
     cg.gain.setValueAtTime(0.42, t);
     cg.gain.exponentialRampToValueAtTime(0.001, t + 0.075);
-    crack.connect(hp); hp.connect(lp); lp.connect(cg); cg.connect(this.master);
+    crack.connect(hp); hp.connect(lp); lp.connect(cg); cg.connect(this.bus('weapons'));
     crack.start(t, Math.random() * 1.2, 0.08);
 
     // 2. Heavy cannon body thud (low-passed brown noise — ZERO musical tone!)
@@ -381,7 +457,7 @@ class SoundEngine {
     const bg = this.ctx.createGain();
     bg.gain.setValueAtTime(0.68, t);
     bg.gain.exponentialRampToValueAtTime(0.001, t + 0.13);
-    body.connect(blp); blp.connect(bg); bg.connect(this.master);
+    body.connect(blp); blp.connect(bg); bg.connect(this.bus('weapons'));
     body.start(t, Math.random() * 1.2, 0.14);
   }
 
@@ -400,7 +476,7 @@ class SoundEngine {
     const g1 = this.ctx.createGain();
     g1.gain.setValueAtTime(1.15, t);
     g1.gain.exponentialRampToValueAtTime(0.001, t + 0.72);
-    boom.connect(lp1); lp1.connect(g1); g1.connect(this.master);
+    boom.connect(lp1); lp1.connect(g1); g1.connect(this.bus('weapons'));
     boom.start(t, Math.random() * 0.8, 0.75);
 
     // 2. Crisp concussive muzzle snap
@@ -414,7 +490,7 @@ class SoundEngine {
     const sg = this.ctx.createGain();
     sg.gain.setValueAtTime(0.68, t);
     sg.gain.exponentialRampToValueAtTime(0.001, t + 0.25);
-    snap.connect(sbp); sbp.connect(sg); sg.connect(this.master);
+    snap.connect(sbp); sbp.connect(sg); sg.connect(this.bus('weapons'));
     snap.start(t, Math.random() * 1.0, 0.26);
 
     // 3. Natural air-rush Doppler tail (filtered pink noise, NO cartoon sine screech!)
@@ -429,7 +505,7 @@ class SoundEngine {
     rg.gain.setValueAtTime(0.001, t + 0.06);
     rg.gain.linearRampToValueAtTime(0.18, t + 0.20);
     rg.gain.exponentialRampToValueAtTime(0.001, t + 0.85);
-    rush.connect(rbp); rbp.connect(rg); rg.connect(this.master);
+    rush.connect(rbp); rbp.connect(rg); rg.connect(this.bus('weapons'));
     rush.start(t + 0.06, Math.random() * 0.8, 0.88);
 
     // 4. Realistic metallic breech block reload clicks (tight filtered noise bursts — NOT oscillators!)
@@ -443,7 +519,7 @@ class SoundEngine {
       const cg = this.ctx.createGain();
       cg.gain.setValueAtTime(idx === 1 ? 0.14 : 0.09, t + delay);
       cg.gain.exponentialRampToValueAtTime(0.001, t + delay + 0.045);
-      ck.connect(cbp); cbp.connect(cg); cg.connect(this.master);
+      ck.connect(cbp); cbp.connect(cg); cg.connect(this.bus('weapons'));
       ck.start(t + delay, Math.random(), 0.055);
     });
   }
@@ -463,7 +539,7 @@ class SoundEngine {
     g.gain.setValueAtTime(0.001, t);
     g.gain.linearRampToValueAtTime(heavy ? 0.24 : 0.10, t + dur * 0.78);
     g.gain.exponentialRampToValueAtTime(0.001, t + dur);
-    s.connect(bp); bp.connect(g); g.connect(this.master);
+    s.connect(bp); bp.connect(g); g.connect(this.bus('weapons'));
     s.start(t, Math.random(), dur + 0.04);
   }
 
@@ -483,7 +559,7 @@ class SoundEngine {
     const cg = this.ctx.createGain();
     cg.gain.setValueAtTime(Math.min(0.9, 0.50 * power), t);
     cg.gain.exponentialRampToValueAtTime(0.001, t + 0.14);
-    crack.connect(clp); clp.connect(cg); cg.connect(this.master);
+    crack.connect(clp); clp.connect(cg); cg.connect(this.bus('weapons'));
     crack.start(t, Math.random(), 0.16);
 
     // 2. Deep rolling ground shock thunder
@@ -496,7 +572,7 @@ class SoundEngine {
     const tg = this.ctx.createGain();
     tg.gain.setValueAtTime(Math.min(1.2, 0.72 * power), t);
     tg.gain.exponentialRampToValueAtTime(0.001, t + dur);
-    thunder.connect(tlp); tlp.connect(tg); tg.connect(this.master);
+    thunder.connect(tlp); tlp.connect(tg); tg.connect(this.bus('weapons'));
     thunder.start(t, Math.random() * 0.8, dur + 0.05);
 
     // 3. Organic granular falling bricks, glass & concrete dust rain (capped at 4 for crisp 60 FPS!)
@@ -514,7 +590,7 @@ class SoundEngine {
         const peak = 0.045 + Math.random() * 0.065;
         dg.gain.setValueAtTime(peak, t + dtOff);
         dg.gain.exponentialRampToValueAtTime(0.001, t + dtOff + 0.04 + Math.random() * 0.09);
-        db.connect(dbp); dbp.connect(dg); dg.connect(this.master);
+        db.connect(dbp); dbp.connect(dg); dg.connect(this.bus('weapons'));
         db.start(t + dtOff, Math.random(), 0.14);
       }
     }
@@ -529,7 +605,7 @@ class SoundEngine {
     g.gain.setValueAtTime(0.001, t);
     g.gain.linearRampToValueAtTime(0.042 * Math.min(1, intensity), t + 0.08);
     g.gain.exponentialRampToValueAtTime(0.0008, t + 2.0);
-    o.connect(g); g.connect(this.master);
+    o.connect(g); g.connect(this.bus('sfx'));
     o.start(t); o.stop(t + 2.1);
   }
 
@@ -547,7 +623,7 @@ class SoundEngine {
       const g = this.ctx.createGain();
       g.gain.setValueAtTime((i === 0 ? 0.55 : 0.36) * intensity, now + offset);
       g.gain.exponentialRampToValueAtTime(0.001, now + offset + 0.13);
-      s.connect(lp); lp.connect(g); g.connect(this.master);
+      s.connect(lp); lp.connect(g); g.connect(this.bus('sfx'));
       s.start(now + offset, Math.random(), 0.14);
     });
   }
@@ -561,7 +637,7 @@ class SoundEngine {
     lp.type = 'lowpass'; lp.frequency.setValueAtTime(420, t); lp.frequency.exponentialRampToValueAtTime(85, t + 1.4);
     const g = this.ctx.createGain();
     g.gain.setValueAtTime(0.45, t); g.gain.exponentialRampToValueAtTime(0.001, t + 1.5);
-    s.connect(lp); lp.connect(g); g.connect(this.master);
+    s.connect(lp); lp.connect(g); g.connect(this.bus('sfx'));
     s.start(t, 0, 1.55);
   }
 
@@ -575,7 +651,7 @@ class SoundEngine {
     g.gain.setValueAtTime(0.001, t);
     g.gain.linearRampToValueAtTime(0.11, t + 0.008);
     g.gain.exponentialRampToValueAtTime(0.001, t + 0.09);
-    o.connect(g); g.connect(this.master);
+    o.connect(g); g.connect(this.bus('sfx'));
     o.start(t); o.stop(t + 0.10);
   }
 
@@ -588,7 +664,7 @@ class SoundEngine {
     lp.type = 'lowpass'; lp.frequency.value = 180;
     const g = this.ctx.createGain();
     g.gain.setValueAtTime(0.55, t); g.gain.exponentialRampToValueAtTime(0.001, t + 0.16);
-    s.connect(lp); lp.connect(g); g.connect(this.master);
+    s.connect(lp); lp.connect(g); g.connect(this.bus('sfx'));
     s.start(t, Math.random(), 0.18);
   }
 
@@ -601,7 +677,7 @@ class SoundEngine {
     bp.type = 'bandpass'; bp.frequency.value = 1600; bp.Q.value = 2.5;
     const g = this.ctx.createGain();
     g.gain.setValueAtTime(0.08, t); g.gain.exponentialRampToValueAtTime(0.001, t + 0.03);
-    s.connect(bp); bp.connect(g); g.connect(this.master);
+    s.connect(bp); bp.connect(g); g.connect(this.bus('sfx'));
     s.start(t, Math.random(), 0.035);
   }
 
@@ -619,7 +695,7 @@ class SoundEngine {
     const vol = crouch ? 0.025 : (sprint ? 0.085 : 0.052);
     g.gain.setValueAtTime(vol, t);
     g.gain.exponentialRampToValueAtTime(0.001, t + 0.055);
-    s.connect(bp); bp.connect(g); g.connect(this.master);
+    s.connect(bp); bp.connect(g); g.connect(this.bus('sfx'));
     s.start(t, Math.random() * 1.5, 0.065);
   }
 
@@ -637,7 +713,7 @@ class SoundEngine {
     g.gain.setValueAtTime(0.001, t);
     g.gain.linearRampToValueAtTime(0.88, t + 0.14);
     g.gain.exponentialRampToValueAtTime(0.001, t + 1.95);
-    s.connect(lp); lp.connect(g); g.connect(this.master);
+    s.connect(lp); lp.connect(g); g.connect(this.bus('weapons'));
     s.start(t, Math.random() * 0.5, 2.0);
   }
 
@@ -656,7 +732,7 @@ class SoundEngine {
     g.gain.setValueAtTime(0.001, t);
     g.gain.linearRampToValueAtTime(0.095, t + 0.03);
     g.gain.exponentialRampToValueAtTime(0.001, t + 0.25);
-    s.connect(bp); bp.connect(g); g.connect(this.master);
+    s.connect(bp); bp.connect(g); g.connect(this.bus('sfx'));
     s.start(t, Math.random() * 1.2, 0.27);
   }
 
@@ -677,7 +753,7 @@ class SoundEngine {
     g.gain.setValueAtTime(0.001, now);
     g.gain.linearRampToValueAtTime(locked ? 0.085 : 0.06, now + 0.015);
     g.gain.exponentialRampToValueAtTime(0.001, now + (locked ? 0.10 : 0.16));
-    o.connect(f); f.connect(g); g.connect(this.master);
+    o.connect(f); f.connect(g); g.connect(this.bus('sfx'));
     o.start(now); o.stop(now + (locked ? 0.11 : 0.17));
   }
 
@@ -691,7 +767,7 @@ class SoundEngine {
     tlp.type = 'lowpass'; tlp.frequency.setValueAtTime(280, t); tlp.frequency.exponentialRampToValueAtTime(55, t + 0.45);
     const tg = this.ctx.createGain();
     tg.gain.setValueAtTime(0.001, t); tg.gain.linearRampToValueAtTime(0.95, t + 0.02); tg.gain.exponentialRampToValueAtTime(0.001, t + 0.55);
-    thump.connect(tlp); tlp.connect(tg); tg.connect(this.master);
+    thump.connect(tlp); tlp.connect(tg); tg.connect(this.bus('weapons'));
     thump.start(t, 0.1, 0.6);
 
     const whoosh = this.ctx.createBufferSource();
@@ -700,7 +776,7 @@ class SoundEngine {
     bp.type = 'bandpass'; bp.frequency.setValueAtTime(980, t); bp.frequency.exponentialRampToValueAtTime(360, t + 1.45); bp.Q.value = 0.85;
     const wg = this.ctx.createGain();
     wg.gain.setValueAtTime(0.001, t); wg.gain.linearRampToValueAtTime(0.52, t + 0.08); wg.gain.exponentialRampToValueAtTime(0.001, t + 1.55);
-    whoosh.connect(bp); bp.connect(wg); wg.connect(this.master);
+    whoosh.connect(bp); bp.connect(wg); wg.connect(this.bus('weapons'));
     whoosh.start(t, 0.3, 1.6);
   }
 
@@ -718,7 +794,7 @@ class SoundEngine {
       g.gain.setValueAtTime(0.001, t + dt);
       g.gain.linearRampToValueAtTime(0.18, t + dt + 0.008);
       g.gain.exponentialRampToValueAtTime(0.001, t + dt + 0.09);
-      pop.connect(hp); hp.connect(g); g.connect(this.master);
+      pop.connect(hp); hp.connect(g); g.connect(this.bus('weapons'));
       pop.start(t + dt, Math.random() * 0.8, 0.11);
     }
     const hiss = this.ctx.createBufferSource();
@@ -729,7 +805,7 @@ class SoundEngine {
     hg.gain.setValueAtTime(0.001, t);
     hg.gain.linearRampToValueAtTime(0.14, t + 0.12);
     hg.gain.exponentialRampToValueAtTime(0.001, t + 1.8);
-    hiss.connect(bp); bp.connect(hg); hg.connect(this.master);
+    hiss.connect(bp); bp.connect(hg); hg.connect(this.bus('weapons'));
     hiss.start(t, 0.2, 1.9);
   }
 
@@ -744,7 +820,7 @@ class SoundEngine {
       g.gain.setValueAtTime(0.001, t + i * 0.16);
       g.gain.linearRampToValueAtTime(0.09, t + i * 0.16 + 0.01);
       g.gain.exponentialRampToValueAtTime(0.001, t + i * 0.16 + 0.12);
-      o.connect(g); g.connect(this.master);
+      o.connect(g); g.connect(this.bus('sfx'));
       o.start(t + i * 0.16); o.stop(t + i * 0.16 + 0.13);
     }
   }
@@ -762,7 +838,7 @@ class SoundEngine {
     sg.gain.setValueAtTime(0.001, t);
     sg.gain.linearRampToValueAtTime(0.24 * intensity, t + 0.025);
     sg.gain.exponentialRampToValueAtTime(0.001, t + 0.38);
-    snap.connect(shp); shp.connect(sg); sg.connect(this.master);
+    snap.connect(shp); shp.connect(sg); sg.connect(this.bus('ambience'));
     snap.start(t, Math.random() * 0.6, 0.42);
 
     // Balanced mid-low rolling rumble (260Hz bandpass, zero muddy drone)
@@ -779,7 +855,7 @@ class SoundEngine {
     g.gain.exponentialRampToValueAtTime(0.09 * intensity, t + 0.85);
     g.gain.linearRampToValueAtTime(0.18 * intensity, t + 1.25);
     g.gain.exponentialRampToValueAtTime(0.001, t + 2.65);
-    roll.connect(bp); bp.connect(g); g.connect(this.master);
+    roll.connect(bp); bp.connect(g); g.connect(this.bus('ambience'));
     roll.start(t, Math.random() * 0.8, 2.75);
   }
 
@@ -800,7 +876,7 @@ class SoundEngine {
     g.gain.setValueAtTime(0.001, now);
     g.gain.linearRampToValueAtTime(0.055 * intensity, now + 0.09);
     g.gain.exponentialRampToValueAtTime(0.001, now + 0.46);
-    s.connect(bp); bp.connect(g); g.connect(this.master);
+    s.connect(bp); bp.connect(g); g.connect(this.bus('sfx'));
     s.start(now, Math.random() * 1.2, 0.48);
   }
 }

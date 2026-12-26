@@ -14,7 +14,7 @@ import { createPhysicsFX } from './physics.js?v=11';
 import { createAC130 } from './ac130.js?v=8';
 import { createArena } from './arena.js?v=24';
 import { createNetwork } from './network.js?v=8';
-import { sfx } from './audio.js?v=10';
+import { sfx } from './audio.js?v=11';
 import { buildIglaMesh, createFlareSalvoFX, createIglaMissileFX } from './igla.js?v=2';
 
 // ===== DOM REFS =====
@@ -120,6 +120,20 @@ const staminaFill = document.getElementById('stamina-fill');
 const radarCanvas = document.getElementById('radar-canvas');
 const radarCtx = radarCanvas ? radarCanvas.getContext('2d') : null;
 const muteBtn = document.getElementById('mute-btn');
+const settingsBtn = document.getElementById('settings-btn');
+const settingsModal = document.getElementById('settings-modal');
+const settingsCloseBtn = document.getElementById('settings-close-btn');
+const settingsDoneBtn = document.getElementById('settings-done-btn');
+const settingsResetBtn = document.getElementById('settings-reset-btn');
+const settingsTestBtn = document.getElementById('settings-test-btn');
+const volMuteToggle = document.getElementById('vol-mute-toggle');
+const volInputs = {
+  master: { el: document.getElementById('vol-master'), val: document.getElementById('vol-master-val') },
+  engine: { el: document.getElementById('vol-engine'), val: document.getElementById('vol-engine-val') },
+  weapons: { el: document.getElementById('vol-weapons'), val: document.getElementById('vol-weapons-val') },
+  ambience: { el: document.getElementById('vol-ambience'), val: document.getElementById('vol-ambience-val') },
+  sfx: { el: document.getElementById('vol-sfx'), val: document.getElementById('vol-sfx-val') },
+};
 
 // ===== PROFILE =====
 const savedProfile = (() => {
@@ -1256,7 +1270,77 @@ startMatchBtn.addEventListener('click', () => {
   net.setPreferredRole(gameState.online ? 'auto' : rolePrefSelect.value);
   net.startMatch();
 });
-muteBtn.addEventListener('click', () => { sfx.unlock(); const n = !sfx.muted; sfx.setMuted(n); muteBtn.textContent = n ? '🔇' : '🔊'; });
+let settingsOpen = false;
+function syncAudioSettingsUI() {
+  const s = sfx.getSettings();
+  for (const k of Object.keys(volInputs)) {
+    const row = volInputs[k];
+    if (!row?.el) continue;
+    const pct = Math.round((s[k] ?? 1) * 100);
+    row.el.value = String(pct);
+    if (row.val) row.val.textContent = `%${pct}`;
+  }
+  if (volMuteToggle) volMuteToggle.checked = Boolean(s.muted);
+  if (muteBtn) muteBtn.textContent = s.muted ? '🔇' : '🔊';
+}
+function setSettingsOpen(open) {
+  settingsOpen = Boolean(open);
+  if (settingsModal) settingsModal.classList.toggle('hidden', !settingsOpen);
+  document.body.classList.toggle('settings-open', settingsOpen);
+  if (settingsOpen) {
+    syncAudioSettingsUI();
+    firingHeld = false;
+    draggingCam = false;
+    keys.clear();
+    if (document.pointerLockElement) document.exitPointerLock();
+  }
+  updatePointerLockHint();
+}
+syncAudioSettingsUI();
+muteBtn.addEventListener('click', () => {
+  sfx.unlock();
+  sfx.setMuted(!sfx.muted);
+  syncAudioSettingsUI();
+  if (!sfx.muted) sfx.playClick();
+});
+if (settingsBtn) settingsBtn.addEventListener('click', () => { sfx.unlock(); sfx.playClick(); setSettingsOpen(!settingsOpen); });
+if (settingsCloseBtn) settingsCloseBtn.addEventListener('click', () => { sfx.unlock(); sfx.playClick(); setSettingsOpen(false); });
+if (settingsDoneBtn) settingsDoneBtn.addEventListener('click', () => { sfx.unlock(); sfx.playClick(); setSettingsOpen(false); });
+if (settingsModal) settingsModal.addEventListener('click', (e) => { if (e.target === settingsModal) setSettingsOpen(false); });
+for (const k of Object.keys(volInputs)) {
+  const row = volInputs[k];
+  if (!row?.el) continue;
+  row.el.addEventListener('input', () => {
+    sfx.unlock();
+    const pct = Math.max(0, Math.min(100, Number(row.el.value) || 0));
+    sfx.setVolume(k, pct / 100);
+    if (row.val) row.val.textContent = `%${pct}`;
+  });
+}
+if (volMuteToggle) {
+  volMuteToggle.addEventListener('change', () => {
+    sfx.unlock();
+    sfx.setMuted(volMuteToggle.checked);
+    syncAudioSettingsUI();
+    if (!sfx.muted) sfx.playClick();
+  });
+}
+if (settingsResetBtn) {
+  settingsResetBtn.addEventListener('click', () => {
+    sfx.unlock();
+    sfx.resetSettings();
+    syncAudioSettingsUI();
+    sfx.playClick();
+  });
+}
+if (settingsTestBtn) {
+  settingsTestBtn.addEventListener('click', () => {
+    sfx.unlock();
+    if (sfx.muted) { sfx.setMuted(false); syncAudioSettingsUI(); }
+    sfx.playClick();
+    sfx.play30mm();
+  });
+}
 
 // ===== INPUT =====
 const keys = new Set();
@@ -1264,7 +1348,7 @@ let draggingCam = false;
 let lastMouse = { x: 0, y: 0 };
 
 function shouldLockPointer() {
-  return !inEntryScreen && (gameState.phase === 'HIDE_AND_TAKEOFF' || gameState.phase === 'ACTIVE_COMBAT');
+  return !inEntryScreen && !settingsOpen && (gameState.phase === 'HIDE_AND_TAKEOFF' || gameState.phase === 'ACTIVE_COMBAT');
 }
 function isPointerLocked() {
   return document.pointerLockElement === renderer.domElement;
@@ -1291,8 +1375,18 @@ document.addEventListener('pointerlockerror', () => updatePointerLockHint());
 
 window.addEventListener('keydown', (e) => {
   if (document.activeElement === nickInput || document.activeElement === serverInput) return;
-  sfx.unlock();
   const k = e.key.toLowerCase();
+  if (k === 'o') {
+    sfx.unlock();
+    setSettingsOpen(!settingsOpen);
+    return;
+  }
+  if (k === 'escape' && settingsOpen) {
+    setSettingsOpen(false);
+    return;
+  }
+  if (settingsOpen) return;
+  sfx.unlock();
   keys.add(k);
   if (k === ' ' && myGrounded && (gameState.phase !== 'ACTIVE_COMBAT' || isMyRole('survivor'))) {
     if (myProne) { myProne = false; } // Space stands up cleanly from prone!
@@ -1342,7 +1436,7 @@ window.addEventListener('blur', () => { keys.clear(); firingHeld = false; draggi
 renderer.domElement.addEventListener('contextmenu', (e) => e.preventDefault());
 
 renderer.domElement.addEventListener('pointerdown', (e) => {
-  if (inEntryScreen) return;
+  if (inEntryScreen || settingsOpen) return;
   sfx.unlock();
   // Always lock pointer during active play (both gunner & survivor!) so cursor never leaves window
   if (shouldLockPointer() && !isPointerLocked()) {

@@ -1158,9 +1158,6 @@ function animate() {
   oceanMat.uniforms.uTime.value += dt;
   flirPass.uniforms.uTime.value += dt;
   orbitPreviewTime += dt;
-  const wpNow = WEATHER_PRESETS[currentWeather] || WEATHER_PRESETS.day;
-  updateRain(dt, wpNow.rainLevel > 0.01 && !(isGunnerNow && phase === 'ACTIVE_COMBAT' && thermalMgr.isActive()));
-  sfx.setRainLevel(wpNow.rainLevel * (isGunnerNow && phase === 'ACTIVE_COMBAT' ? 0.12 : 1.0), !isGunnerNow && arena.hasOverheadCover(myPos));
 
   net.stepLocal(dt, arena, ac130);
   physics.update(dt);
@@ -1169,6 +1166,10 @@ function animate() {
   const phase = gameState.phase;
   const area = phase === 'LOBBY' ? 'lobby' : 'arena';
   const isGunnerNow = isMyRole('gunner');
+
+  const wpNow = WEATHER_PRESETS[currentWeather] || WEATHER_PRESETS.day;
+  updateRain(dt, wpNow.rainLevel > 0.01 && !(isGunnerNow && phase === 'ACTIVE_COMBAT' && thermalMgr.isActive()));
+  sfx.setRainLevel(wpNow.rainLevel * (isGunnerNow && phase === 'ACTIVE_COMBAT' ? 0.12 : 1.0), !isGunnerNow && arena.hasOverheadCover(myPos));
 
   // TRUE 3D distance-gated engine audio: SILENT when far away at airport, roars only near Rize downtown!
   if (phase === 'HIDE_AND_TAKEOFF') {

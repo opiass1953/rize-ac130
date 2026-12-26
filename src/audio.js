@@ -13,6 +13,9 @@ class SoundEngine {
     this.oceanSurfBP = null;
     this.rainGain = null;
     this.rainLP = null;
+    this.rainShimmerGain = null;
+    this.windGain = null;
+    this.windBP = null;
     this.propOscs = [];
     this.propLfo = null;
     this.pinkBuf = null;
@@ -230,51 +233,93 @@ class SoundEngine {
 
     this.oceanGain.connect(this.master);
 
-    // Realistic Karadeniz rain soundscape (layered steady shower + soft rooftop/leaf patter!)
+    // Crisp, airy, ZERO-bass-fatigue Karadeniz rain soundscape (no muddy subwoofer drone!)
     this.rainGain = this.ctx.createGain();
     this.rainGain.gain.value = 0.0;
 
+    // Layer 1: Light mid-high rain sheet (pink noise cleanly highpassed at 1150 Hz -> zero ear-drumming bass!)
     const rainSrc = this.ctx.createBufferSource();
     rainSrc.buffer = this.pinkBuf;
     rainSrc.loop = true;
-    this.rainLP = this.ctx.createBiquadFilter();
-    this.rainLP.type = 'lowpass';
-    this.rainLP.frequency.value = 2600;
     const rainHP = this.ctx.createBiquadFilter();
     rainHP.type = 'highpass';
-    rainHP.frequency.value = 340;
+    rainHP.frequency.value = 1150;
+    this.rainLP = this.ctx.createBiquadFilter();
+    this.rainLP.type = 'lowpass';
+    this.rainLP.frequency.value = 4600;
     const rainBody = this.ctx.createGain();
-    rainBody.gain.value = 0.28;
+    rainBody.gain.value = 0.14;
     rainSrc.connect(rainHP);
     rainHP.connect(this.rainLP);
     this.rainLP.connect(rainBody);
     rainBody.connect(this.rainGain);
     rainSrc.start(0, 0.4);
 
-    const rainBedSrc = this.ctx.createBufferSource();
-    rainBedSrc.buffer = this.brownBuf;
-    rainBedSrc.loop = true;
-    const rainBedLP = this.ctx.createBiquadFilter();
-    rainBedLP.type = 'lowpass';
-    rainBedLP.frequency.value = 420;
-    const rainBedGain = this.ctx.createGain();
-    rainBedGain.gain.value = 0.14;
-    rainBedSrc.connect(rainBedLP);
-    rainBedLP.connect(rainBedGain);
-    rainBedGain.connect(this.rainGain);
-    rainBedSrc.start(0, 1.3);
+    // Layer 2: Delicate fine droplet shimmer (window/leaf patter)
+    const shimSrc = this.ctx.createBufferSource();
+    shimSrc.buffer = this.whiteBuf || this.pinkBuf;
+    shimSrc.loop = true;
+    const shimBP = this.ctx.createBiquadFilter();
+    shimBP.type = 'bandpass';
+    shimBP.frequency.value = 3900;
+    shimBP.Q.value = 0.9;
+    this.rainShimmerGain = this.ctx.createGain();
+    this.rainShimmerGain.gain.value = 0.025;
+    shimSrc.connect(shimBP);
+    shimBP.connect(this.rainShimmerGain);
+    this.rainShimmerGain.connect(this.rainGain);
+    shimSrc.start(0, 0.9);
 
     this.rainGain.connect(this.master);
+
+    // Eerie Karadeniz storm wind soundscape (soft modulated whistle, zero harshness!)
+    this.windGain = this.ctx.createGain();
+    this.windGain.gain.value = 0.0;
+    const windSrc = this.ctx.createBufferSource();
+    windSrc.buffer = this.pinkBuf;
+    windSrc.loop = true;
+    this.windBP = this.ctx.createBiquadFilter();
+    this.windBP.type = 'bandpass';
+    this.windBP.frequency.value = 540;
+    this.windBP.Q.value = 2.6;
+    const windLfo = this.ctx.createOscillator();
+    windLfo.type = 'sine';
+    windLfo.frequency.value = 0.14;
+    const windMod = this.ctx.createGain();
+    windMod.gain.value = 210;
+    windLfo.connect(windMod);
+    windMod.connect(this.windBP.frequency);
+    windLfo.start();
+    const windBody = this.ctx.createGain();
+    windBody.gain.value = 0.22;
+    windSrc.connect(this.windBP);
+    this.windBP.connect(windBody);
+    windBody.connect(this.windGain);
+    windSrc.start(0, 1.5);
+    this.windGain.connect(this.master);
   }
 
   setRainLevel(level, indoors = false) {
     if (!this.rainGain || !this.ctx) return;
     const c = Math.max(0, Math.min(1, level));
     const t = this.ctx.currentTime;
-    const vol = c * (indoors ? 0.14 : 0.34);
+    const vol = c * (indoors ? 0.36 : 0.78);
     this.rainGain.gain.setTargetAtTime(vol, t, 0.35);
     if (this.rainLP) {
-      this.rainLP.frequency.setTargetAtTime(indoors ? 950 : 2800, t, 0.35);
+      this.rainLP.frequency.setTargetAtTime(indoors ? 1850 : 4800, t, 0.35);
+    }
+    if (this.rainShimmerGain) {
+      this.rainShimmerGain.gain.setTargetAtTime(indoors ? 0.0 : 0.025, t, 0.35);
+    }
+  }
+
+  setWindLevel(level, indoors = false) {
+    if (!this.windGain || !this.ctx) return;
+    const c = Math.max(0, Math.min(1, level));
+    const t = this.ctx.currentTime;
+    this.windGain.gain.setTargetAtTime(c * (indoors ? 0.28 : 0.82), t, 0.45);
+    if (this.windBP) {
+      this.windBP.Q.setTargetAtTime(indoors ? 1.4 : 2.8, t, 0.45);
     }
   }
 
@@ -704,24 +749,38 @@ class SoundEngine {
     }
   }
 
-  // Realistic rolling distant Karadeniz thunderstorm rumble
+  // Realistic crisp distant Karadeniz thunder crackle + airy roll (no harsh sub-bass boom!)
   playThunder(intensity = 0.7) {
-    if (!this.ctx || this.muted || !this.brownBuf) return;
+    if (!this.ctx || this.muted || !this.pinkBuf) return;
     const t = this.ctx.currentTime;
-    const s = this.ctx.createBufferSource();
-    s.buffer = this.brownBuf;
-    const lp = this.ctx.createBiquadFilter();
-    lp.type = 'lowpass';
-    lp.frequency.setValueAtTime(160, t);
-    lp.frequency.exponentialRampToValueAtTime(38, t + 2.8);
+    // Initial crisp electric snap
+    const snap = this.ctx.createBufferSource();
+    snap.buffer = this.pinkBuf;
+    const shp = this.ctx.createBiquadFilter();
+    shp.type = 'bandpass'; shp.frequency.value = 1450; shp.Q.value = 0.9;
+    const sg = this.ctx.createGain();
+    sg.gain.setValueAtTime(0.001, t);
+    sg.gain.linearRampToValueAtTime(0.24 * intensity, t + 0.025);
+    sg.gain.exponentialRampToValueAtTime(0.001, t + 0.38);
+    snap.connect(shp); shp.connect(sg); sg.connect(this.master);
+    snap.start(t, Math.random() * 0.6, 0.42);
+
+    // Balanced mid-low rolling rumble (260Hz bandpass, zero muddy drone)
+    const roll = this.ctx.createBufferSource();
+    roll.buffer = this.pinkBuf;
+    const bp = this.ctx.createBiquadFilter();
+    bp.type = 'bandpass';
+    bp.frequency.setValueAtTime(280, t);
+    bp.frequency.exponentialRampToValueAtTime(115, t + 2.4);
+    bp.Q.value = 0.75;
     const g = this.ctx.createGain();
     g.gain.setValueAtTime(0.001, t);
-    g.gain.linearRampToValueAtTime(0.65 * intensity, t + 0.16);
-    g.gain.exponentialRampToValueAtTime(0.18 * intensity, t + 0.9);
-    g.gain.linearRampToValueAtTime(0.32 * intensity, t + 1.35);
-    g.gain.exponentialRampToValueAtTime(0.001, t + 3.1);
-    s.connect(lp); lp.connect(g); g.connect(this.master);
-    s.start(t, Math.random() * 0.8, 3.2);
+    g.gain.linearRampToValueAtTime(0.32 * intensity, t + 0.14);
+    g.gain.exponentialRampToValueAtTime(0.09 * intensity, t + 0.85);
+    g.gain.linearRampToValueAtTime(0.18 * intensity, t + 1.25);
+    g.gain.exponentialRampToValueAtTime(0.001, t + 2.65);
+    roll.connect(bp); bp.connect(g); g.connect(this.master);
+    roll.start(t, Math.random() * 0.8, 2.75);
   }
 
   // Subtle heavy breathing exhale when survivor sprint stamina is low

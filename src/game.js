@@ -14,7 +14,7 @@ import { createPhysicsFX } from './physics.js?v=11';
 import { createAC130 } from './ac130.js?v=8';
 import { createArena } from './arena.js?v=24';
 import { createNetwork } from './network.js?v=8';
-import { sfx } from './audio.js?v=9';
+import { sfx } from './audio.js?v=10';
 import { buildIglaMesh, createFlareSalvoFX, createIglaMissileFX } from './igla.js?v=2';
 
 // ===== DOM REFS =====
@@ -389,7 +389,7 @@ let lightningFlash = 0;
 let nextLightningTimer = 5.5 + Math.random() * 6.0;
 const WEATHER_LABELS = {
   day: '☀️ Öğle', sunset: '🌇 Gün Batımı', cloudy: '☁️ Bulutlu',
-  rain: '🌧️ Yağmurlu', fog: '🌫️ Sisli', night: '🌙 Gece',
+  rain: '🌧️ Yağmurlu', storm: '⛈️ Fırtına', fog: '🌫️ Sisli', night: '🌙 Gece',
 };
 
 function setPreviewAngle(yawRad, isFront) {
@@ -518,11 +518,18 @@ const WEATHER_PRESETS = {
     waveScale: 1.05, rainLevel: 0.0, nightBoost: 0.20, envIntensity: 0.50, bloomStrength: 0.10,
   },
   rain: {
-    sunDir: [0.25, 0.50, -0.40], sunColor: '#9cb0c4', sunIntensity: 0.50,
-    hemiSky: '#68798a', hemiGround: '#1b2220', hemiIntensity: 0.52,
-    fogColor: '#667685', fogDensity: 0.048, bgColor: '#50606e',
-    exposure: 0.94, coverage: 0.98, overcast: 0.96, night: 0.0,
-    waveScale: 1.38, rainLevel: 1.0, nightBoost: 0.55, envIntensity: 0.36, bloomStrength: 0.12,
+    sunDir: [0.25, 0.50, -0.40], sunColor: '#9cb0c4', sunIntensity: 0.52,
+    hemiSky: '#68798a', hemiGround: '#1b2220', hemiIntensity: 0.54,
+    fogColor: '#667685', fogDensity: 0.042, bgColor: '#50606e',
+    exposure: 0.94, coverage: 0.96, overcast: 0.94, night: 0.0,
+    waveScale: 1.28, rainLevel: 0.68, windLevel: 0.14, nightBoost: 0.55, envIntensity: 0.36, bloomStrength: 0.12,
+  },
+  storm: {
+    sunDir: [0.18, 0.42, -0.45], sunColor: '#768ca6', sunIntensity: 0.28,
+    hemiSky: '#3b4b5c', hemiGround: '#111619', hemiIntensity: 0.36,
+    fogColor: '#364352', fogDensity: 0.068, bgColor: '#25303b',
+    exposure: 0.96, coverage: 1.0, overcast: 1.0, night: 0.0,
+    waveScale: 2.15, rainLevel: 1.0, windLevel: 1.0, nightBoost: 0.85, envIntensity: 0.22, bloomStrength: 0.16,
   },
   fog: {
     sunDir: [0.35, 0.48, -0.50], sunColor: '#dce3e8', sunIntensity: 0.62,
@@ -563,23 +570,26 @@ rainLines.visible = false;
 rainLines.userData._thermalSkip = true;
 scene.add(rainLines);
 
-function updateRain(dt, active) {
+function updateRain(dt, active, isStorm = false) {
   const show = active && !thermalMgr.isActive();
   rainLines.visible = show;
   if (!show) return;
+  rainMat.opacity = isStorm ? 0.66 : 0.40;
   const cx = camera.position.x, cy = camera.position.y, cz = camera.position.z;
   const halfXZ = RAIN_SPAN_XZ * 0.5;
   const posAttr = rainGeo.attributes.position;
   const arr = posAttr.array;
-  const streakLen = 0.085;
-  const windX = 0.014;
+  const streakLen = isStorm ? 0.14 : 0.085;
+  const windX = isStorm ? 0.068 : 0.012;
+  const spdMul = isStorm ? 1.55 : 1.0;
+  const driftRate = isStorm ? 0.68 : 0.12;
   for (let i = 0; i < RAIN_COUNT; i++) {
     let rx = rainDrops[i * 4 + 0];
     let ry = rainDrops[i * 4 + 1];
     let rz = rainDrops[i * 4 + 2];
-    const spd = rainDrops[i * 4 + 3];
+    const spd = rainDrops[i * 4 + 3] * spdMul;
     ry -= spd * dt;
-    rx += spd * dt * 0.14;
+    rx += spd * dt * driftRate;
     if (ry < cy - 0.55 || ry > cy + RAIN_SPAN_Y) {
       ry = cy + RAIN_SPAN_Y * (0.55 + Math.random() * 0.45);
       rx = cx + (Math.random() - 0.5) * RAIN_SPAN_XZ;
@@ -1058,7 +1068,7 @@ function applyWeather(key) {
 
   if (weatherHudPill) weatherHudPill.textContent = WEATHER_LABELS[safeKey] || '☀️ Öğle';
   if (arena.setNightBoost) arena.setNightBoost(wp.nightBoost);
-  if (safeKey !== 'rain') { rainLines.visible = false; lightningFlash = 0; if (lightningOverlay) lightningOverlay.style.opacity = '0'; }
+  if (safeKey !== 'rain' && safeKey !== 'storm') { rainLines.visible = false; lightningFlash = 0; if (lightningOverlay) lightningOverlay.style.opacity = '0'; }
 }
 
 function updateHUD() {
@@ -1434,29 +1444,42 @@ function animate() {
   if (missileWarnEl) missileWarnEl.classList.toggle('hidden', !(isGunnerNow && phase === 'ACTIVE_COMBAT' && (missileWarnTimer > 0 || iglaMissiles.hasIncoming())));
 
   const wpNow = WEATHER_PRESETS[currentWeather] || WEATHER_PRESETS.day;
-  updateRain(dt, wpNow.rainLevel > 0.01 && !(isGunnerNow && phase === 'ACTIVE_COMBAT' && thermalMgr.isActive()));
-  sfx.setRainLevel(wpNow.rainLevel * (isGunnerNow && phase === 'ACTIVE_COMBAT' ? 0.12 : 1.0), !isGunnerNow && arena.hasOverheadCover(myPos));
+  const isStorm = currentWeather === 'storm';
+  const isIndoors = !isGunnerNow && arena.hasOverheadCover(myPos);
+  updateRain(dt, wpNow.rainLevel > 0.01 && !(isGunnerNow && phase === 'ACTIVE_COMBAT' && thermalMgr.isActive()), isStorm);
+  const weatherAudioMul = isGunnerNow && phase === 'ACTIVE_COMBAT' ? 0.10 : 1.0;
+  sfx.setRainLevel(wpNow.rainLevel * weatherAudioMul, isIndoors);
+  sfx.setWindLevel((wpNow.windLevel || 0) * weatherAudioMul, isIndoors);
   // Sync exact ocean fog color/density so sea & distant terrain reflections never mismatch!
   oceanMat.uniforms.uFogColor.value.copy(scene.fog.color);
   oceanMat.uniforms.uFogDensity.value = scene.fog.density;
 
-  // Dynamic Karadeniz thunderstorm lightning + delayed distant thunder rumble during Rain!
-  if (currentWeather === 'rain' && !thermalMgr.isActive()) {
+  // Dynamic Karadeniz 3D lightning illumination + delayed crisp thunder (frequent in Fırtına, rare in Yağmurlu!)
+  if ((isStorm || currentWeather === 'rain') && !thermalMgr.isActive()) {
     nextLightningTimer -= dt;
     if (nextLightningTimer <= 0) {
       lightningFlash = 1.0;
-      nextLightningTimer = 7.0 + Math.random() * 10.0;
-      const inten = 0.55 + Math.random() * 0.45;
-      setTimeout(() => { if (currentWeather === 'rain') sfx.playThunder(inten); }, 420 + Math.random() * 900);
+      nextLightningTimer = isStorm ? (3.2 + Math.random() * 4.2) : (16.0 + Math.random() * 14.0);
+      const inten = isStorm ? (0.75 + Math.random() * 0.35) : (0.35 + Math.random() * 0.25);
+      const wTag = currentWeather;
+      setTimeout(() => { if (currentWeather === wTag) sfx.playThunder(inten); }, isStorm ? (280 + Math.random() * 680) : (900 + Math.random() * 1100));
     }
   }
   if (lightningFlash > 0.005) {
-    lightningFlash = Math.max(0, lightningFlash - dt * 2.8);
-    // Double-pulse crisp lightning flicker
-    const flicker = (lightningFlash > 0.72 || (lightningFlash > 0.35 && lightningFlash < 0.52)) ? lightningFlash : lightningFlash * 0.25;
-    if (lightningOverlay) lightningOverlay.style.opacity = String(Math.min(0.68, flicker * 0.68));
+    lightningFlash = Math.max(0, lightningFlash - dt * (isStorm ? 2.4 : 3.2));
+    // Double-pulse crisp lightning flicker illuminating ACTUAL 3D Rize buildings, trees & sea!
+    const flicker = (lightningFlash > 0.72 || (lightningFlash > 0.36 && lightningFlash < 0.54)) ? lightningFlash : lightningFlash * 0.22;
+    if (lightningOverlay) lightningOverlay.style.opacity = String(Math.min(0.42, flicker * 0.42));
+    if (!thermalMgr.isActive()) {
+      hemiLight.intensity = wpNow.hemiIntensity + flicker * (isStorm ? 1.85 : 0.85);
+      hemiLight.color.set(flicker > 0.25 ? '#c6dfff' : wpNow.hemiSky);
+    }
   } else if (lightningOverlay && lightningOverlay.style.opacity !== '0') {
     lightningOverlay.style.opacity = '0';
+    if (!thermalMgr.isActive()) {
+      hemiLight.intensity = wpNow.hemiIntensity;
+      hemiLight.color.set(wpNow.hemiSky);
+    }
   }
   if (weatherHudPill) {
     weatherHudPill.classList.toggle('hidden', inEntryScreen || phase === 'LOBBY' || (isGunnerNow && thermalMgr.isActive()));

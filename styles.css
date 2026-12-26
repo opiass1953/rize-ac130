@@ -120,15 +120,19 @@ input[type="text"]:focus, select:focus { border-color: var(--accent); }
 /* Lobby HUD */
 .lobby-top {
   position: fixed; top: 16px; left: 16px; right: 16px; z-index: 20;
-  display: flex; align-items: center; justify-content: space-between; gap: 12px; flex-wrap: wrap;
-  padding: 11px 16px; border-radius: var(--radius);
+  display: flex; align-items: center; justify-content: space-between; gap: 10px; flex-wrap: wrap;
+  padding: 10px 14px; border-radius: var(--radius);
 }
 .hud-kicker { font-size: 0.68rem; font-weight: 700; letter-spacing: 0.1em; color: #7ef0c4; }
-.lobby-conn { font-size: 0.78rem; color: var(--muted); margin-top: 2px; }
-.lobby-actions { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
+.lobby-conn { font-size: 0.76rem; color: var(--muted); margin-top: 2px; }
+.lobby-actions { display: flex; align-items: center; gap: 6px; flex-wrap: wrap; }
+.lobby-actions .ghost-btn, .lobby-actions select, .lobby-actions .primary-btn.sm { padding: 7px 10px; font-size: 0.75rem; }
 .lobby-players {
-  position: fixed; top: 82px; left: 16px; width: 220px; z-index: 20;
+  position: fixed; top: 82px; left: 16px; width: 220px; z-index: 19;
   padding: 12px; border-radius: var(--radius); display: flex; flex-direction: column; gap: 7px;
+}
+@media (max-width: 1020px) {
+  .lobby-players { top: 132px; }
 }
 .lp-title { font-size: 0.68rem; font-weight: 700; letter-spacing: 0.08em; color: var(--muted); }
 .lp-item { display: flex; align-items: center; gap: 8px; font-size: 0.8rem; padding: 3px 0; }

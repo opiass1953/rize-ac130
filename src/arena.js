@@ -26,6 +26,9 @@ export function createArena(scene, physics) {
   const trees = {}; // grouped destructible park & plaza trees!
   const groundMeshes = [];
   const solidWallMeshes = []; // EXACT rendered 3D building triangles for pixel-accurate horizontal raycast collisions!
+  const blockerMeshes = []; // ALL intact building walls, bodies, roofs, ceilings & domes for Igla LOS + missile collision!
+  const losRay = new THREE.Raycaster();
+  const losDir = new THREE.Vector3();
   const wallRay = new THREE.Raycaster();
   const wallProbeOrigin = new THREE.Vector3();
   const probeDirs = [
@@ -517,6 +520,15 @@ export function createArena(scene, physics) {
         obj.userData._bKey = bKey;
         solidWallMeshes.push(obj);
       }
+      // Register ALL solid building shells, roofs, ceilings, domes & walls as Igla LOS + missile impact blockers!
+      const isBlocker = !isFloor && !nm.includes('Bulb') && !nm.includes('Wire') && !nm.includes('Paving') && !nm.includes('Ramp') && !nm.includes('Kesan') && !nm.includes('KidsCloth') && !nm.includes('Lamp') && (
+        isShell || isRoof || nm.startsWith('DTD_BLDG_') ||
+        (nm.startsWith('KUY_') && (nm.includes('Wall') || nm.includes('Body') || nm.includes('Roof') || nm.includes('Ceiling') || nm.includes('Front')))
+      );
+      if (isBlocker) {
+        obj.userData._bKey = bKey;
+        blockerMeshes.push(obj);
+      }
     });
 
     interiorZones.length = 0;
@@ -774,6 +786,33 @@ export function createArena(scene, physics) {
       if (isInsideBuilding(pos, b)) return true;
     }
     return false;
+  }
+
+  // True 3D raycast against all intact building walls, roofs, ceilings & domes!
+  function raycastBuildingHit(fromPos, toPos) {
+    if (blockerMeshes.length === 0) return null;
+    losDir.subVectors(toPos, fromPos);
+    const len = losDir.length();
+    if (len < 0.002) return null;
+    losDir.divideScalar(len);
+    losRay.set(fromPos, losDir);
+    losRay.near = 0.008;
+    losRay.far = len;
+    const candidates = [];
+    for (let i = 0; i < blockerMeshes.length; i++) {
+      const m = blockerMeshes[i];
+      if (!m.visible) continue;
+      const bKey = m.userData._bKey;
+      if (bKey && buildings[bKey]?.collapsed) continue;
+      candidates.push(m);
+    }
+    if (candidates.length === 0) return null;
+    const hits = losRay.intersectObjects(candidates, false);
+    return hits.length > 0 ? hits[0].point : null;
+  }
+
+  function hasClearSkyLOS(fromPos, toPos) {
+    return raycastBuildingHit(fromPos, toPos) === null;
   }
 
   function triggerBuildingCollapse(b, impactPos = null) {
@@ -1077,6 +1116,7 @@ export function createArena(scene, physics) {
   return {
     root, hideSpots, setActiveArea, hideReplacedStaticBuildings, getFloorY,
     updateRoofCutaway, resolveCollision, hasOverheadCover, getBuildingAt,
+    raycastBuildingHit, hasClearSkyLOS,
     getNearestDoorPrompt, toggleNearestDoor, openNearestDoor, setDoorState,
     setNightBoost,
     getBuildingStates, isInsideBuilding, applyBlast, destroyByIds, resetArena, update,

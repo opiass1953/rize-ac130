@@ -66,6 +66,7 @@ function defaultState() {
     flareMaxCooldown: FLARE_COOLDOWN_SEC,
     flareActiveTimer: 0,
     igla: rollIglaSpawn(),
+    lastIglaShooterId: null,
     winner: null,
     winReason: null,
     roundNum: 0,
@@ -281,6 +282,7 @@ export class GameRoom extends DurableObject {
       s.flareCooldown = 0;
       s.flareActiveTimer = 0;
       s.igla = rollIglaSpawn();
+      s.lastIglaShooterId = null;
       s.orbitAngle = ORBIT_START_ANGLE;
 
       // Multiplayer role selection is strictly authoritative random rotation (ignores client preference!)
@@ -345,7 +347,10 @@ export class GameRoom extends DurableObject {
             p.alive = false;
             if (s.igla && s.igla.holderId === p.id) {
               s.igla.holderId = null;
-              s.igla.x = p.x; s.igla.y = p.y + 0.008; s.igla.z = p.z;
+              if (s.igla.ammo > 0) {
+                s.igla.x = p.x; s.igla.y = p.y; s.igla.z = p.z;
+                this.broadcast({ type: "iglaDropped", ammo: s.igla.ammo, x: p.x, y: p.y, z: p.z });
+              }
             }
             const g = s.players[s.gunnerId];
             if (g) g.kills = (g.kills || 0) + 1;
@@ -381,8 +386,11 @@ export class GameRoom extends DurableObject {
       this.broadcastState();
     } else if (ev === "iglaFire") {
       if (s.phase !== "ACTIVE_COMBAT") return;
+      const p = s.players[cid];
+      if (!p || !p.alive || p.role !== "survivor") return;
       if (!s.igla || s.igla.holderId !== cid || s.igla.ammo <= 0) return;
       s.igla.ammo--;
+      s.lastIglaShooterId = cid;
       const decoyed = (s.flareActiveTimer || 0) > 0;
       this.broadcast({
         type: "iglaLaunch",
@@ -393,7 +401,8 @@ export class GameRoom extends DurableObject {
       await this.persist();
       this.broadcastState();
     } else if (ev === "iglaResolve") {
-      if (s.phase !== "ACTIVE_COMBAT" || !s.igla || cid !== s.igla.holderId) return;
+      if (s.phase !== "ACTIVE_COMBAT" || cid !== s.lastIglaShooterId) return;
+      s.lastIglaShooterId = null;
       if ((s.flareActiveTimer || 0) > 0 || !data.hit) return;
       s.ac130Hp = Math.max(0, (s.ac130Hp ?? AC130_MAX_HP) - 1);
       this.broadcast({ type: "iglaHit", ac130Hp: s.ac130Hp });
@@ -415,7 +424,10 @@ export class GameRoom extends DurableObject {
     const leaving = this.state.players[cid];
     if (leaving && this.state.igla && this.state.igla.holderId === cid) {
       this.state.igla.holderId = null;
-      this.state.igla.x = leaving.x; this.state.igla.y = leaving.y + 0.008; this.state.igla.z = leaving.z;
+      if (this.state.igla.ammo > 0) {
+        this.state.igla.x = leaving.x; this.state.igla.y = leaving.y; this.state.igla.z = leaving.z;
+        this.broadcast({ type: "iglaDropped", ammo: this.state.igla.ammo, x: leaving.x, y: leaving.y, z: leaving.z });
+      }
     }
     delete this.state.players[cid];
     this.state.hostId = pickOldestHost(this.state);

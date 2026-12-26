@@ -309,6 +309,8 @@ export function createIglaMissileFX(scene, physics) {
 
   const _dir = new THREE.Vector3();
   const _tgt = new THREE.Vector3();
+  const _prev = new THREE.Vector3();
+  const _next = new THREE.Vector3();
   const _up = new THREE.Vector3(0, 1, 0);
 
   function launch(originObj, targetRef, decoyed, onResolve) {
@@ -343,7 +345,7 @@ export function createIglaMissileFX(scene, physics) {
     });
   }
 
-  function update(dt, ac130Root, flareFX) {
+  function update(dt, ac130Root, flareFX, obstacleCheck = null) {
     for (let i = active.length - 1; i >= 0; i--) {
       const m = active[i];
       m.age += dt;
@@ -354,26 +356,38 @@ export function createIglaMissileFX(scene, physics) {
         } else {
           _tgt.copy(ac130Root.position);
         }
-        _dir.subVectors(_tgt, m.mesh.position);
+        _prev.copy(m.mesh.position);
+        _dir.subVectors(_tgt, _prev);
         const d = _dir.length();
         const step = m.speed * dt;
         if (d <= Math.max(0.45, step) || m.age > 3.6) {
           m.resolved = true;
           physics.spawnExplosion(_tgt.clone(), true);
           m.mesh.visible = false;
-          if (m.onResolve) m.onResolve({ hit: !m.decoyed, decoyed: m.decoyed, pos: _tgt.clone() });
+          if (m.onResolve) m.onResolve({ hit: !m.decoyed, decoyed: m.decoyed, blocked: false, pos: _tgt.clone() });
         } else {
           _dir.divideScalar(d);
-          m.mesh.position.addScaledVector(_dir, step);
-          m.mesh.lookAt(_tgt);
-          m.tTimer += dt;
-          if (m.tTimer >= 0.028) {
-            m.tTimer = 0;
-            const k = (m.tIdx++ % 90) * 3;
-            m.tPos[k] = m.mesh.position.x;
-            m.tPos[k + 1] = m.mesh.position.y;
-            m.tPos[k + 2] = m.mesh.position.z;
-            m.tGeo.attributes.position.needsUpdate = true;
+          _next.copy(_prev).addScaledVector(_dir, step);
+          // True 3D building collision: Igla missiles CANNOT pass through roofs or walls!
+          const hitWall = (obstacleCheck && m.age > 0.04) ? obstacleCheck(_prev, _next) : null;
+          if (hitWall) {
+            m.resolved = true;
+            m.mesh.position.copy(hitWall);
+            physics.spawnExplosion(hitWall.clone(), true);
+            m.mesh.visible = false;
+            if (m.onResolve) m.onResolve({ hit: false, decoyed: false, blocked: true, pos: hitWall.clone() });
+          } else {
+            m.mesh.position.copy(_next);
+            m.mesh.lookAt(_tgt);
+            m.tTimer += dt;
+            if (m.tTimer >= 0.028) {
+              m.tTimer = 0;
+              const k = (m.tIdx++ % 90) * 3;
+              m.tPos[k] = m.mesh.position.x;
+              m.tPos[k + 1] = m.mesh.position.y;
+              m.tPos[k + 2] = m.mesh.position.z;
+              m.tGeo.attributes.position.needsUpdate = true;
+            }
           }
         }
       } else {

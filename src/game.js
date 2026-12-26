@@ -12,10 +12,10 @@ import { LOBBY, ARENA, PLAYER, MATCH, CHARACTER_OPTIONS } from './config.js';
 import { createCharacterMesh } from './character.js?v=3';
 import { createPhysicsFX } from './physics.js?v=11';
 import { createAC130 } from './ac130.js?v=8';
-import { createArena } from './arena.js?v=23';
-import { createNetwork } from './network.js?v=7';
+import { createArena } from './arena.js?v=24';
+import { createNetwork } from './network.js?v=8';
 import { sfx } from './audio.js?v=9';
-import { buildIglaMesh, createFlareSalvoFX, createIglaMissileFX } from './igla.js?v=1';
+import { buildIglaMesh, createFlareSalvoFX, createIglaMissileFX } from './igla.js?v=2';
 
 // ===== DOM REFS =====
 const container = document.getElementById('canvas-container');
@@ -324,12 +324,18 @@ let survActiveSlot = 1; // 1 = Dürbün, 2 = 9K38 İgla
 let binoActive = false;
 let iglaLockTime = 0;
 let iglaLocked = false;
+let iglaLosClear = true;
+let iglaLosTimer = 0;
 let missileWarnTimer = 0;
 const _camFwdScratch = new THREE.Vector3();
 const _toACScratch = new THREE.Vector3();
 
+function isAliveSurvivor() {
+  const me = gameState.players.find((p) => p.id === gameState.myId);
+  return Boolean(me && me.alive && me.role === 'survivor');
+}
 function iHoldIgla() {
-  return Boolean(gameState.igla && gameState.igla.holderId === gameState.myId && gameState.igla.ammo > 0);
+  return Boolean(isAliveSurvivor() && gameState.igla && gameState.igla.holderId === gameState.myId && gameState.igla.ammo > 0);
 }
 function selectSurvSlot(slot) {
   if (slot === 2 && !iHoldIgla()) return;
@@ -629,15 +635,23 @@ const net = createNetwork({
     pushKillfeed(`🚀 <strong>9K38 İGLA</strong> ATEŞLENDİ!`);
     const origin = data.origin || { x: myPos.x, y: myPos.y + 0.03, z: myPos.z };
     iglaMissiles.launch(origin, ac130.root, Boolean(data.decoyed), (res) => {
-      if (res.decoyed) {
+      if (res.blocked) {
+        sfx.play105mm();
+        pushKillfeed(`🚀 <strong>İGLA</strong> binaya çarptı!`);
+        if (data.shooterId === gameState.myId) net.sendIglaResolve(false);
+      } else if (res.decoyed) {
         pushKillfeed(`✨ Füze <strong>FLARE</strong> tarafından şaşırtıldı!`);
+        if (data.shooterId === gameState.myId) net.sendIglaResolve(false);
       } else if (data.shooterId === gameState.myId) {
         net.sendIglaResolve(true);
       }
-      if (isMyRole('gunner') && !res.decoyed) {
+      if (isMyRole('gunner') && !res.decoyed && !res.blocked) {
         screenShake = Math.max(screenShake, 1.4);
       }
     });
+  },
+  onIglaDropped: (data) => {
+    pushKillfeed(`🚀 <strong>9K38 İGLA</strong> yere düştü! (${data.ammo} Füze)`);
   },
   onIglaHit: (data) => {
     physics.spawnExplosion(ac130.root.position.clone(), true);
@@ -1251,18 +1265,18 @@ window.addEventListener('keydown', (e) => {
     if (myCrouchToggle) myProne = false;
     sfx.playClick();
   }
-  if (k === 'e' && !isGunnerNowPhase() && (gameState.phase === 'HIDE_AND_TAKEOFF' || gameState.phase === 'ACTIVE_COMBAT')) {
+  if (k === 'e' && isAliveSurvivor() && (gameState.phase === 'HIDE_AND_TAKEOFF' || gameState.phase === 'ACTIVE_COMBAT')) {
     const ig = gameState.igla;
     if (ig && !ig.holderId && ig.ammo > 0 && Math.hypot(myPos.x - ig.x, myPos.z - ig.z) < 0.24) {
       net.sendIglaPickup();
       sfx.playClick();
-      pushKillfeed(`🚀 <strong>9K38 İGLA AA</strong> alındı! ([2] Kuşan)`);
+      pushKillfeed(`🚀 <strong>9K38 İGLA AA</strong> alındı! (${ig.ammo} Füze · [2] Kuşan)`);
     } else {
       const toggled = arena.toggleNearestDoor(myPos);
       if (toggled) { sfx.playDoorCreak(toggled.open); net.sendDoorToggle(toggled.id, toggled.open); }
     }
   }
-  if (!isGunnerNowPhase() && (gameState.phase === 'HIDE_AND_TAKEOFF' || gameState.phase === 'ACTIVE_COMBAT')) {
+  if (isAliveSurvivor() && (gameState.phase === 'HIDE_AND_TAKEOFF' || gameState.phase === 'ACTIVE_COMBAT')) {
     if (k === '1') selectSurvSlot(1);
     else if (k === '2') selectSurvSlot(2);
   }
@@ -1295,13 +1309,13 @@ renderer.domElement.addEventListener('pointerdown', (e) => {
     }
     return;
   }
-  if ((gameState.phase === 'HIDE_AND_TAKEOFF' || gameState.phase === 'ACTIVE_COMBAT') && !isMyRole('gunner')) {
+  if ((gameState.phase === 'HIDE_AND_TAKEOFF' || gameState.phase === 'ACTIVE_COMBAT') && isAliveSurvivor()) {
     if (e.button === 2 && survActiveSlot === 1) {
       binoActive = !binoActive;
       sfx.playClick();
       return;
     }
-    if (gameState.phase === 'ACTIVE_COMBAT' && e.button === 0 && survActiveSlot === 2 && iHoldIgla() && iglaLocked) {
+    if (gameState.phase === 'ACTIVE_COMBAT' && e.button === 0 && survActiveSlot === 2 && iHoldIgla() && iglaLocked && iglaLosClear) {
       net.sendIglaFire({ x: camera.position.x, y: camera.position.y, z: camera.position.z });
       iglaLockTime = 0;
       iglaLocked = false;
@@ -1400,18 +1414,19 @@ function animate() {
   physics.update(dt);
   arena.update(dt);
   flareFX.update(dt);
-  iglaMissiles.update(dt, ac130.root, flareFX);
+  iglaMissiles.update(dt, ac130.root, flareFX, (p, n) => arena.raycastBuildingHit(p, n));
 
   const phase = gameState.phase;
   const area = phase === 'LOBBY' ? 'lobby' : 'arena';
   const isGunnerNow = isMyRole('gunner');
 
-  // Update 3D world pickup for 9K38 Igla inside the random building
+  // Update 3D world pickup for 9K38 Igla (snapped cleanly to exact floor/rubble where spawned or dropped!)
   const igWorld = gameState.igla;
   const showPickup = Boolean(igWorld && !igWorld.holderId && igWorld.ammo > 0 && (phase === 'HIDE_AND_TAKEOFF' || phase === 'ACTIVE_COMBAT'));
   iglaPickupGroup.visible = showPickup;
   if (showPickup) {
-    iglaPickupGroup.position.set(igWorld.x, igWorld.y + 0.024 + Math.sin(orbitPreviewTime * 3.0) * 0.005, igWorld.z);
+    const floorHere = arena.getFloorY(igWorld.x, igWorld.z, 'arena');
+    iglaPickupGroup.position.set(igWorld.x, floorHere + 0.024 + Math.sin(orbitPreviewTime * 3.0) * 0.005, igWorld.z);
     iglaPickupGroup.rotation.y += dt * 1.1;
   }
   if (missileWarnTimer > 0) missileWarnTimer = Math.max(0, missileWarnTimer - dt);
@@ -1746,8 +1761,11 @@ function animate() {
     tmpFocus.set(myPos.x, 0, myPos.z);
   }
 
-  // First-person Binoculars overlay & 9K38 Igla 3.0s Lock-On seeker logic!
-  const isSurvPlay = !inEntryScreen && !isGunnerNow && (phase === 'HIDE_AND_TAKEOFF' || phase === 'ACTIVE_COMBAT');
+  // First-person Binoculars overlay & 9K38 Igla 3.0s Lock-On seeker logic (STRICTLY alive survivors + true 3D LOS!)
+  const isSurvPlay = !inEntryScreen && isAliveSurvivor() && (phase === 'HIDE_AND_TAKEOFF' || phase === 'ACTIVE_COMBAT');
+  if (!isSurvPlay && (binoActive || iglaLocked || iglaLockTime > 0)) {
+    binoActive = false; iglaLockTime = 0; iglaLocked = false;
+  }
   if (binoOverlay) {
     const showBino = isSurvPlay && binoActive && survActiveSlot === 1;
     binoOverlay.classList.toggle('hidden', !showBino);
@@ -1763,16 +1781,22 @@ function animate() {
     iglaOverlay.classList.toggle('hidden', !showIglaVM);
     if (showIglaVM) {
       const outdoors = !arena.hasOverheadCover(myPos);
+      // Throttle expensive 3D LOS raycast to 10 Hz -> ZERO FPS impact!
+      iglaLosTimer -= dt;
+      if (iglaLosTimer <= 0) {
+        iglaLosTimer = 0.10;
+        iglaLosClear = outdoors && arena.hasClearSkyLOS(camera.position, ac130.root.position);
+      }
       camera.getWorldDirection(_camFwdScratch);
       _toACScratch.subVectors(ac130.root.position, camera.position).normalize();
       const align = _camFwdScratch.dot(_toACScratch);
-      const canLock = phase === 'ACTIVE_COMBAT' && outdoors && align > 0.94;
+      const canLock = phase === 'ACTIVE_COMBAT' && outdoors && iglaLosClear && align > 0.94;
       if (canLock) {
         iglaLockTime = Math.min(3.0, iglaLockTime + dt);
         iglaLocked = iglaLockTime >= 3.0;
         sfx.playIglaTone(iglaLocked);
       } else {
-        iglaLockTime = Math.max(0, iglaLockTime - dt * 1.6);
+        iglaLockTime = Math.max(0, iglaLockTime - dt * 2.2);
         iglaLocked = false;
       }
       iglaOverlay.classList.toggle('locking', canLock && !iglaLocked);
@@ -1781,12 +1805,13 @@ function animate() {
       if (iglaStatusEl) {
         if (phase !== 'ACTIVE_COMBAT') iglaStatusEl.textContent = 'AC-130 BEKLENİYOR...';
         else if (!outdoors) iglaStatusEl.textContent = 'DIŞARI ÇIKIN (ÇATI ENGELİ!)';
+        else if (!iglaLosClear) iglaStatusEl.textContent = 'GÖRÜŞ KAPALI (BİNA ENGELİ!)';
         else if (iglaLocked) iglaStatusEl.textContent = 'KİLİTLENDİ! [SOL TIK] ATEŞLE';
         else if (canLock) iglaStatusEl.textContent = `KİLİTLENİYOR... ${(3.0 - iglaLockTime).toFixed(1)}s`;
         else iglaStatusEl.textContent = 'UÇAĞA NİŞAN AL (3.0s)';
       }
     } else {
-      iglaLockTime = 0; iglaLocked = false;
+      iglaLockTime = 0; iglaLocked = false; iglaLosClear = false;
     }
   }
   if (fpsDot) fpsDot.classList.toggle('hidden', inEntryScreen || isGunnerNow || !(phase === 'HIDE_AND_TAKEOFF' || phase === 'ACTIVE_COMBAT'));
@@ -1836,10 +1861,10 @@ function animate() {
   hudTimer += dt;
   if (hudTimer >= 0.1) { hudTimer = 0; updateHUD(); }
 
-  // Update interactive prompt (prioritize 9K38 Igla pickup inside buildings over doors!)
+  // Update interactive prompt (prioritize 9K38 Igla pickup inside buildings or on fallen ally!)
   if (interactPrompt) {
     let promptTxt = '';
-    if (!isGunnerNow && (phase === 'HIDE_AND_TAKEOFF' || phase === 'ACTIVE_COMBAT')) {
+    if (isAliveSurvivor() && (phase === 'HIDE_AND_TAKEOFF' || phase === 'ACTIVE_COMBAT')) {
       const ig = gameState.igla;
       if (ig && !ig.holderId && ig.ammo > 0 && Math.hypot(myPos.x - ig.x, myPos.z - ig.z) < 0.24) {
         promptTxt = `[E] 9K38 İgla AA Al (${ig.ammo} Füze)`;
@@ -2001,9 +2026,9 @@ function drawRadar(dt) {
   ctx.strokeStyle = 'rgba(255, 107, 53, 0.35)';
   ctx.beginPath(); ctx.moveTo(rx, rz); ctx.lineTo(w / 2, h / 2); ctx.stroke();
 
-  // Golden AA pickup ping on radar when searching near the building holding 9K38 Igla!
+  // Golden AA pickup ping on radar when near building or dropped by a fallen ally!
   const igR = gameState.igla;
-  if (igR && !igR.holderId && igR.ammo > 0 && Math.hypot(myPos.x - igR.x, myPos.z - igR.z) < 1.15) {
+  if (igR && !igR.holderId && igR.ammo > 0 && Math.hypot(myPos.x - igR.x, myPos.z - igR.z) < 2.4) {
     ctx.fillStyle = Math.sin(orbitPreviewTime * 8) > 0 ? '#fde047' : '#f59e0b';
     ctx.beginPath(); ctx.arc(mx(igR.x), mz(igR.z), 4.2, 0, Math.PI * 2); ctx.fill();
     ctx.fillStyle = '#fef08a';

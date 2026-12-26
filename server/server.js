@@ -67,6 +67,7 @@ const state = {
   flareCooldown: 0,
   flareActiveTimer: 0,
   igla: rollIglaSpawn(),
+  lastIglaShooterId: null,
   winner: null,
   winReason: null,
   roundNum: 0,
@@ -194,6 +195,7 @@ io.on('connection', (socket) => {
     state.flareCooldown = 0;
     state.flareActiveTimer = 0;
     state.igla = rollIglaSpawn();
+    state.lastIglaShooterId = null;
 
     // Multiplayer role selection is strictly authoritative random rotation (ignores client preference!)
     const ids = Array.from(state.players.keys());
@@ -256,7 +258,10 @@ io.on('connection', (socket) => {
             p.alive = false;
             if (state.igla && state.igla.holderId === p.id) {
               state.igla.holderId = null;
-              state.igla.x = p.x; state.igla.y = p.y + 0.008; state.igla.z = p.z;
+              if (state.igla.ammo > 0) {
+                state.igla.x = p.x; state.igla.y = p.y; state.igla.z = p.z;
+                io.emit('iglaDropped', { ammo: state.igla.ammo, x: p.x, y: p.y, z: p.z });
+              }
             }
             const g = state.players.get(state.gunnerId);
             if (g) g.kills++;
@@ -288,14 +293,18 @@ io.on('connection', (socket) => {
   });
 
   socket.on('iglaFire', ({ origin } = {}) => {
+    const p = state.players.get(socket.id);
+    if (!p || !p.alive || p.role !== 'survivor') return;
     if (state.phase !== 'ACTIVE_COMBAT' || !state.igla || state.igla.holderId !== socket.id || state.igla.ammo <= 0) return;
     state.igla.ammo--;
+    state.lastIglaShooterId = socket.id;
     io.emit('iglaLaunch', { shooterId: socket.id, origin, decoyed: state.flareActiveTimer > 0 });
     broadcastState();
   });
 
   socket.on('iglaResolve', ({ hit } = {}) => {
-    if (state.phase !== 'ACTIVE_COMBAT' || !state.igla || state.igla.holderId !== socket.id) return;
+    if (state.phase !== 'ACTIVE_COMBAT' || socket.id !== state.lastIglaShooterId) return;
+    state.lastIglaShooterId = null;
     if (state.flareActiveTimer > 0 || !hit) return;
     state.ac130Hp = Math.max(0, state.ac130Hp - 1);
     io.emit('iglaHit', { ac130Hp: state.ac130Hp });
@@ -312,7 +321,10 @@ io.on('connection', (socket) => {
     const leaving = state.players.get(socket.id);
     if (leaving && state.igla && state.igla.holderId === socket.id) {
       state.igla.holderId = null;
-      state.igla.x = leaving.x; state.igla.y = leaving.y + 0.008; state.igla.z = leaving.z;
+      if (state.igla.ammo > 0) {
+        state.igla.x = leaving.x; state.igla.y = leaving.y; state.igla.z = leaving.z;
+        io.emit('iglaDropped', { ammo: state.igla.ammo, x: leaving.x, y: leaving.y, z: leaving.z });
+      }
     }
     state.players.delete(socket.id);
     state.hostId = pickOldestHost();

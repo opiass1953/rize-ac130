@@ -186,6 +186,8 @@ export function createNetwork(callbacks) {
           callbacks.onIglaLaunch(data);
         } else if (data.type === 'iglaHit' && callbacks.onIglaHit) {
           callbacks.onIglaHit(data);
+        } else if (data.type === 'iglaDropped' && callbacks.onIglaDropped) {
+          callbacks.onIglaDropped(data);
         }
       });
 
@@ -241,6 +243,7 @@ export function createNetwork(callbacks) {
         socket.on('flareSalvo', (data) => callbacks.onFlareSalvo && callbacks.onFlareSalvo(data));
         socket.on('iglaLaunch', (data) => callbacks.onIglaLaunch && callbacks.onIglaLaunch(data));
         socket.on('iglaHit', (data) => callbacks.onIglaHit && callbacks.onIglaHit(data));
+        socket.on('iglaDropped', (data) => callbacks.onIglaDropped && callbacks.onIglaDropped(data));
         socket.on('chat', (data) => callbacks.onChat && callbacks.onChat(data));
       })
       .catch(() => {
@@ -406,6 +409,8 @@ export function createNetwork(callbacks) {
   function sendIglaFire(origin) {
     if (connected && mode === 'ws') { wsSend({ type: 'iglaFire', origin }); return; }
     if (connected && mode === 'socketio' && socket) { socket.emit('iglaFire', { origin }); return; }
+    const me = localPlayers.find((p) => p.id === myId);
+    if (!me || !me.alive || me.role !== 'survivor') return;
     if (localPhase !== 'ACTIVE_COMBAT' || !localIgla || localIgla.holderId !== myId || localIgla.ammo <= 0) return;
     localIgla.ammo--;
     // In solo mode, if a bot is piloting AC-130, give it a cool 35% chance to deploy angel-wing flares!
@@ -466,6 +471,13 @@ export function createNetwork(callbacks) {
         p.hp = Math.max(0, p.hp - h.damage);
         if (p.hp <= 0) {
           p.alive = false;
+          if (localIgla && localIgla.holderId === p.id) {
+            localIgla.holderId = null;
+            if (localIgla.ammo > 0) {
+              localIgla.x = p.x; localIgla.y = p.y; localIgla.z = p.z;
+              if (callbacks.onIglaDropped) callbacks.onIglaDropped({ ammo: localIgla.ammo, x: p.x, y: p.y, z: p.z });
+            }
+          }
           const g = localPlayers.find((pl) => pl.id === localGunnerId);
           if (g) g.kills++;
         }

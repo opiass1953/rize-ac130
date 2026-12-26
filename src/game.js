@@ -13,7 +13,7 @@ import { createCharacterMesh } from './character.js?v=3';
 import { createPhysicsFX } from './physics.js?v=11';
 import { createAC130 } from './ac130.js?v=8';
 import { createArena } from './arena.js?v=18';
-import { createNetwork } from './network.js?v=3';
+import { createNetwork } from './network.js?v=4';
 import { sfx } from './audio.js?v=5';
 
 // ===== DOM REFS =====

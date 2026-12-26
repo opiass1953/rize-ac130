@@ -1,7 +1,6 @@
 // Shared game configuration & exact Blender->Three.js coordinates
-export const SERVER_URL = window.location.hostname === 'localhost' || window.location.hostname === '127.0.0.1'
-  ? '' // Set to your Render URL after deployment, e.g. 'https://rize-ac130-server.onrender.com'
-  : '';
+// 100% Cloud-Hosted Multiplayer (Cloudflare Workers + Durable Objects, $0 Free Tier, zero PC server needed!)
+export const SERVER_URL = 'wss://rize-ac130-ws.opiass1953.workers.dev/ws';
 
 export const MATCH = {
   roleRevealSec: 3.5,

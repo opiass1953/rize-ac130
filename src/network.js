@@ -125,7 +125,7 @@ export function createNetwork(callbacks) {
           ensureLocalLobby(nick, appearance);
           callbacks.onConnectionChange({ online: false, label: 'Yerel Mod (Botlarla)' });
         }
-      }, 1800);
+      }, 3500);
 
       sock.addEventListener('open', () => {
         opened = true;
@@ -212,6 +212,11 @@ export function createNetwork(callbacks) {
   }
 
   function connect(nick, appearance, customServerUrl = '') {
+    if (params.get('solo') === '1' && !customServerUrl) {
+      ensureLocalLobby(nick, appearance);
+      callbacks.onConnectionChange({ online: false, label: 'Yerel Mod (Botlarla)' });
+      return;
+    }
     const targetUrl = (customServerUrl || explicitUrl || '').trim();
     if (!targetUrl) {
       const autoWs = detectAutoWsUrl();
@@ -219,8 +224,7 @@ export function createNetwork(callbacks) {
         connectNativeWS(autoWs, nick, appearance);
         return;
       }
-      // On deployed HTTPS origin (e.g. https://rize-ac130.onrender.com), connect Socket.IO to SAME origin!
-      if (params.get('solo') !== '1' && window.location.protocol.startsWith('http')) {
+      if (window.location.protocol.startsWith('http')) {
         connectSocketIO(window.location.origin, nick, appearance);
         return;
       }

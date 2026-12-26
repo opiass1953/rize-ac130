@@ -6,7 +6,7 @@ import { RenderPass } from 'three/addons/postprocessing/RenderPass.js';
 import { UnrealBloomPass } from 'three/addons/postprocessing/UnrealBloomPass.js';
 import { ShaderPass } from 'three/addons/postprocessing/ShaderPass.js';
 import { OutputPass } from 'three/addons/postprocessing/OutputPass.js';
-import { createSkyMaterial, createOceanMaterial, buildShoreMaskTexture } from '../shaders.js?v=10';
+import { createSkyMaterial, createOceanMaterial, buildShoreMaskTexture } from '../shaders.js?v=11';
 import { FLIRPostShader, createThermalManager } from './thermal.js?v=12';
 import { LOBBY, ARENA, PLAYER, MATCH, CHARACTER_OPTIONS } from './config.js';
 import { createCharacterMesh } from './character.js?v=3';
@@ -14,7 +14,7 @@ import { createPhysicsFX } from './physics.js?v=11';
 import { createAC130 } from './ac130.js?v=8';
 import { createArena } from './arena.js?v=20';
 import { createNetwork } from './network.js?v=5';
-import { sfx } from './audio.js?v=7';
+import { sfx } from './audio.js?v=8';
 
 // ===== DOM REFS =====
 const container = document.getElementById('canvas-container');
@@ -24,6 +24,12 @@ const progressBar = document.getElementById('progress-bar');
 const suppressionOverlay = document.getElementById('suppression-overlay');
 const lowHpOverlay = document.getElementById('lowhp-overlay');
 const flirFlashOverlay = document.getElementById('flir-flash-overlay');
+const lightningOverlay = document.getElementById('lightning-overlay');
+const weatherHudPill = document.getElementById('weather-hud-pill');
+const previewStage = document.getElementById('preview-stage');
+const previewNickBadge = document.getElementById('preview-nick-badge');
+const previewFrontBtn = document.getElementById('preview-front-btn');
+const previewBackBtn = document.getElementById('preview-back-btn');
 const fpsDot = document.getElementById('fps-dot');
 const threatArc = document.getElementById('threat-arc');
 
@@ -160,7 +166,13 @@ hatSelect.addEventListener('change', () => { myProfile.appearance.hat = hatSelec
 if (backpackSelect) {
   backpackSelect.innerHTML = CHARACTER_OPTIONS.backpacks.map((h) => `<option value="${h.id}">${h.label}</option>`).join('');
   backpackSelect.value = myProfile.appearance.backpack;
-  backpackSelect.addEventListener('change', () => { myProfile.appearance.backpack = backpackSelect.value; saveProfile(); applyMyPreview(); sfx.playClick(); });
+  backpackSelect.addEventListener('change', () => {
+    myProfile.appearance.backpack = backpackSelect.value;
+    saveProfile();
+    applyMyPreview();
+    setPreviewAngle(Math.PI, false); // auto-rotate to show newly equipped backpack!
+    sfx.playClick();
+  });
 }
 
 // ===== RENDERER, SCENE, SKY, OCEAN =====
@@ -245,8 +257,8 @@ scene.add(oceanMesh);
 
 // Distant horizon comes directly from REAL Rize DEM/satellite terrain exported from Blender!
 
-// Real-time alpha-masked planar mirror reflection target for the Black Sea (384x216 HalfFloat, geometry above WATER_Y only!)
-const reflTarget = new THREE.WebGLRenderTarget(384, 216, {
+// Real-time alpha-masked planar mirror reflection target for the Black Sea (512x288 HalfFloat, geometry above WATER_Y only!)
+const reflTarget = new THREE.WebGLRenderTarget(512, 288, {
   type: THREE.HalfFloatType,
   minFilter: THREE.LinearFilter,
   magFilter: THREE.LinearFilter,
@@ -270,6 +282,62 @@ const ac130 = createAC130(scene);
 
 const playerMeshes = new Map();
 const thermalMgr = createThermalManager(scene, playerMeshes);
+
+// Dedicated Live 3D Character Studio Preview on the open right side of #entry-overlay!
+const previewChar = createCharacterMesh(myProfile.nick, myProfile.appearance);
+const PREVIEW_POS = new THREE.Vector3(LOBBY.center.x, LOBBY.floorY, -19.86);
+previewChar.group.position.copy(PREVIEW_POS);
+previewChar.getLabelSprite().visible = false;
+scene.add(previewChar.group);
+
+// Subtle studio key light so character outfit/hair/beard/hat are crystal clear even at Night or in Fog!
+const entryFillLight = new THREE.PointLight('#fff4e4', 0.24, 0.55, 2);
+entryFillLight.position.set(PREVIEW_POS.x + 0.05, PREVIEW_POS.y + 0.06, PREVIEW_POS.z - 0.09);
+entryFillLight.userData._thermalSkip = true;
+scene.add(entryFillLight);
+
+let previewYaw = -0.32;
+let previewTargetYaw = -0.32;
+let previewDragging = false;
+let previewDragX = 0;
+let previewIdleTime = 0;
+let previewBounce = 0;
+let lightningFlash = 0;
+let nextLightningTimer = 5.5 + Math.random() * 6.0;
+const WEATHER_LABELS = {
+  day: '☀️ Öğle', sunset: '🌇 Gün Batımı', cloudy: '☁️ Bulutlu',
+  rain: '🌧️ Yağmurlu', fog: '🌫️ Sisli', night: '🌙 Gece',
+};
+
+function setPreviewAngle(yawRad, isFront) {
+  previewTargetYaw = yawRad;
+  previewIdleTime = 0;
+  if (previewFrontBtn) previewFrontBtn.classList.toggle('active', isFront);
+  if (previewBackBtn) previewBackBtn.classList.toggle('active', !isFront);
+}
+if (previewFrontBtn) previewFrontBtn.addEventListener('click', () => { sfx.playClick(); setPreviewAngle(0.0, true); });
+if (previewBackBtn) previewBackBtn.addEventListener('click', () => { sfx.playClick(); setPreviewAngle(Math.PI, false); });
+if (previewNickBadge) previewNickBadge.textContent = myProfile.nick;
+nickInput.addEventListener('input', () => {
+  const n = nickInput.value.trim() || 'Oyuncu53';
+  if (previewNickBadge) previewNickBadge.textContent = n;
+});
+if (previewStage) {
+  previewStage.addEventListener('pointerdown', (e) => {
+    if (e.target.closest('.preview-footer')) return;
+    previewDragging = true;
+    previewDragX = e.clientX;
+    previewIdleTime = 0;
+  });
+  window.addEventListener('pointermove', (e) => {
+    if (!previewDragging || !inEntryScreen) return;
+    const dx = e.clientX - previewDragX;
+    previewDragX = e.clientX;
+    previewTargetYaw += dx * 0.012;
+    previewIdleTime = 0;
+  });
+  window.addEventListener('pointerup', () => { previewDragging = false; });
+}
 
 const aimGroundPlane = new THREE.Plane(new THREE.Vector3(0, 1, 0), -ARENA.floorY);
 const raycaster = new THREE.Raycaster();
@@ -449,6 +517,11 @@ function updateRain(dt, active) {
 }
 
 function applyMyPreview() {
+  if (previewChar) {
+    previewChar.setAppearance(myProfile.appearance);
+    previewBounce = 1.0;
+  }
+  if (previewNickBadge) previewNickBadge.textContent = myProfile.nick;
   const me = playerMeshes.get(gameState.myId);
   if (me) {
     me.setAppearance(myProfile.appearance);
@@ -844,9 +917,12 @@ function applyWeather(key) {
   skyMat.uniforms.uOvercast.value = wp.overcast;
   skyMat.uniforms.uNight.value = wp.night;
   oceanMat.uniforms.uWaveScale.value = wp.waveScale;
+  oceanMat.uniforms.uFogColor.value.set(wp.fogColor);
+  oceanMat.uniforms.uFogDensity.value = wp.fogDensity;
 
+  if (weatherHudPill) weatherHudPill.textContent = WEATHER_LABELS[safeKey] || '☀️ Öğle';
   if (arena.setNightBoost) arena.setNightBoost(wp.nightBoost);
-  if (safeKey !== 'rain') rainLines.visible = false;
+  if (safeKey !== 'rain') { rainLines.visible = false; lightningFlash = 0; if (lightningOverlay) lightningOverlay.style.opacity = '0'; }
 }
 
 function updateHUD() {
@@ -1170,6 +1246,31 @@ function animate() {
   const wpNow = WEATHER_PRESETS[currentWeather] || WEATHER_PRESETS.day;
   updateRain(dt, wpNow.rainLevel > 0.01 && !(isGunnerNow && phase === 'ACTIVE_COMBAT' && thermalMgr.isActive()));
   sfx.setRainLevel(wpNow.rainLevel * (isGunnerNow && phase === 'ACTIVE_COMBAT' ? 0.12 : 1.0), !isGunnerNow && arena.hasOverheadCover(myPos));
+  // Sync exact ocean fog color/density so sea & distant terrain reflections never mismatch!
+  oceanMat.uniforms.uFogColor.value.copy(scene.fog.color);
+  oceanMat.uniforms.uFogDensity.value = scene.fog.density;
+
+  // Dynamic Karadeniz thunderstorm lightning + delayed distant thunder rumble during Rain!
+  if (currentWeather === 'rain' && !thermalMgr.isActive()) {
+    nextLightningTimer -= dt;
+    if (nextLightningTimer <= 0) {
+      lightningFlash = 1.0;
+      nextLightningTimer = 7.0 + Math.random() * 10.0;
+      const inten = 0.55 + Math.random() * 0.45;
+      setTimeout(() => { if (currentWeather === 'rain') sfx.playThunder(inten); }, 420 + Math.random() * 900);
+    }
+  }
+  if (lightningFlash > 0.005) {
+    lightningFlash = Math.max(0, lightningFlash - dt * 2.8);
+    // Double-pulse crisp lightning flicker
+    const flicker = (lightningFlash > 0.72 || (lightningFlash > 0.35 && lightningFlash < 0.52)) ? lightningFlash : lightningFlash * 0.25;
+    if (lightningOverlay) lightningOverlay.style.opacity = String(Math.min(0.68, flicker * 0.68));
+  } else if (lightningOverlay && lightningOverlay.style.opacity !== '0') {
+    lightningOverlay.style.opacity = '0';
+  }
+  if (weatherHudPill) {
+    weatherHudPill.classList.toggle('hidden', inEntryScreen || phase === 'LOBBY' || (isGunnerNow && thermalMgr.isActive()));
+  }
 
   // TRUE 3D distance-gated engine audio: SILENT when far away at airport, roars only near Rize downtown!
   if (phase === 'HIDE_AND_TAKEOFF') {
@@ -1348,16 +1449,34 @@ function animate() {
   if (firingHeld) tryFireGunner();
 
   // ===== CAMERA =====
+  previewChar.group.visible = inEntryScreen;
+  entryFillLight.visible = inEntryScreen;
+  if (meMesh) meMesh.group.visible = !inEntryScreen && (phase === 'LOBBY' || phase === 'ROUND_END' || (Boolean(meData?.alive) && !isGunnerNow));
   if (inEntryScreen) {
-    // Open elevated showcase framing the brand-new Çay Bardağı Lobby Terrace + welcome arch + TeaTower behind
-    const sway = Math.sin(orbitPreviewTime * 0.24) * 0.42;
-    camera.position.set(
-      LOBBY.center.x + sway,
-      LOBBY.floorY + 0.40,
-      LOBBY.center.z - 0.88
-    );
-    camera.lookAt(LOBBY.center.x, LOBBY.floorY + 0.08, LOBBY.center.z + 0.48);
-    tmpFocus.set(LOBBY.center.x, 0, LOBBY.center.z);
+    // Live 3D Character Studio Turntable framed cleanly in the open RIGHT half of the screen!
+    previewIdleTime += dt;
+    if (!previewDragging && previewIdleTime > 3.0) {
+      previewTargetYaw += dt * 0.38;
+    }
+    previewYaw += (previewTargetYaw - previewYaw) * Math.min(1, dt * 10);
+    previewBounce = Math.max(0, previewBounce - dt * 4.5);
+    const bounceY = Math.sin(previewBounce * Math.PI) * 0.004;
+    const breath = 1.0 + Math.sin(orbitPreviewTime * 2.6) * 0.008;
+    previewChar.group.position.set(PREVIEW_POS.x, PREVIEW_POS.y + bounceY, PREVIEW_POS.z);
+    previewChar.group.rotation.y = previewYaw;
+    previewChar.group.scale.set(1, breath, 1);
+
+    // Shift camera/target along +X (= LEFT when looking +Z!) so character stands centered in the open RIGHT area beside #entry-card!
+    const dist = 0.092;
+    const focusY = PREVIEW_POS.y + PLAYER.height * 0.52;
+    const camRightShift = window.innerWidth > 780 ? 0.019 : 0;
+    camera.position.set(PREVIEW_POS.x + camRightShift, focusY + 0.006, PREVIEW_POS.z - dist);
+    camera.lookAt(PREVIEW_POS.x + camRightShift, focusY, PREVIEW_POS.z + 0.06);
+    if (Math.abs(camera.fov - 38) > 0.2) {
+      camera.fov = 38;
+      camera.updateProjectionMatrix();
+    }
+    tmpFocus.set(PREVIEW_POS.x, PREVIEW_POS.y, PREVIEW_POS.z);
   } else if (phase === 'HIDE_AND_TAKEOFF' && isGunnerNow) {
     // Silky-smooth steady world-space Gunner EO/IR camera gliding from Rize-Artvin Airport straight onto Rize plaza!
     const tState = ac130.getTransitCamState();
@@ -1405,6 +1524,10 @@ function animate() {
     camera.lookAt(ARENA.center.x, ARENA.floorY + 0.12, ARENA.center.z);
     tmpFocus.set(ARENA.center.x, 0, ARENA.center.z);
   } else if (phase === 'LOBBY') {
+    if (Math.abs(camera.fov - 58) > 0.2) {
+      camera.fov += (58 - camera.fov) * Math.min(1, dt * 8);
+      camera.updateProjectionMatrix();
+    }
     const dist = 0.42;
     const floorHere = arena.getFloorY(myPos.x, myPos.z, area);
     _camTarget.set(myPos.x, myPos.y + PLAYER.height * 0.78, myPos.z);

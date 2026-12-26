@@ -383,6 +383,8 @@ export function createOceanMaterial(skyUniforms, shoreBounds) {
       uCoverage: skyUniforms.uCoverage,
       uOvercast: skyUniforms.uOvercast,
       uNight: skyUniforms.uNight,
+      uFogColor: { value: new THREE.Color('#b6d0e5') },
+      uFogDensity: { value: 0.00105 },
       uWaveScale: { value: 1.0 },
       uShoreMap: { value: null },
       uHasShoreMap: { value: 0.0 },
@@ -432,6 +434,8 @@ export function createOceanMaterial(skyUniforms, shoreBounds) {
       uniform float uCoverage;
       uniform float uOvercast;
       uniform float uNight;
+      uniform vec3 uFogColor;
+      uniform float uFogDensity;
       uniform float uWaveScale;
       uniform sampler2D uShoreMap;
       uniform float uHasShoreMap;
@@ -530,16 +534,32 @@ export function createOceanMaterial(skyUniforms, shoreBounds) {
         vec3 reflSky = computeAtmosphere(R, L, uOvercast, uNight);
         reflSky = sampleFastClouds(R, L, uCoverage, uTime, uOvercast, uNight, reflSky);
 
+        // Seamless exact FogExp2 factor matching scene.fog so reflections & ocean melt cleanly into horizon/fog!
+        float effFogDens = max(uFogDensity, mix(0.0014, 0.0032, uOvercast));
+        float fogAmt = clamp(1.0 - exp(-pow(dist * effFogDens, 2.0)), 0.0, 1.0);
+
         // REAL-TIME PLANAR MIRROR REFLECTION of 3D geometry ABOVE the Black Sea (alpha-masked!)
-        // Sky/open-water pixels have realRefl.a == 0 -> ZERO rectangular box, ZERO seam, ZERO cloud clip!
-        if (uHasReflMap > 0.5) {
+        // Un-premultiply RGB by alpha to eliminate dark bilinear silhouette halos, and attenuate near fog/horizon!
+        if (uHasReflMap > 0.5 && fogAmt < 0.94) {
           vec4 reflClip = uReflMatrix * vec4(vWorldPos, 1.0);
           if (reflClip.w > 0.001) {
             vec2 baseRuv = (reflClip.xy / reflClip.w) * 0.5 + 0.5;
-            vec2 ruv = clamp(baseRuv + N.xz * mix(0.022, 0.006, smoothstep(25.0, 280.0, dist)), vec2(0.002), vec2(0.998));
-            vec4 realRefl = texture2D(uReflMap, ruv);
-            float inScreen = smoothstep(0.0, 0.03, min(min(baseRuv.x, 1.0 - baseRuv.x), min(baseRuv.y, 1.0 - baseRuv.y)));
-            reflSky = mix(reflSky, realRefl.rgb, clamp(realRefl.a * inScreen, 0.0, 0.90));
+            float inScreen = smoothstep(0.0, 0.045, min(min(baseRuv.x, 1.0 - baseRuv.x), min(baseRuv.y, 1.0 - baseRuv.y)));
+            if (inScreen > 0.001) {
+              vec2 rippleOff = N.xz * mix(0.014, 0.003, smoothstep(12.0, 180.0, dist));
+              vec2 ruv = clamp(baseRuv + rippleOff, vec2(0.002), vec2(0.998));
+              // Sample center + check neighbor alpha so wave ripples NEVER pull a dark edge across silhouettes!
+              vec4 realRefl = texture2D(uReflMap, ruv);
+              vec4 reflBase = texture2D(uReflMap, clamp(baseRuv, vec2(0.002), vec2(0.998)));
+              float a = min(realRefl.a, reflBase.a + 0.15);
+              if (a > 0.08) {
+                vec3 unpremul = realRefl.rgb / max(realRefl.a, 0.08);
+                // Softly blend distant terrain reflections toward exact scene fog so ZERO ridge seam can appear
+                float edgeFeather = smoothstep(0.18, 0.92, a);
+                float reflFade = edgeFeather * inScreen * (1.0 - fogAmt * 0.85) * 0.86;
+                reflSky = mix(reflSky, unpremul, clamp(reflFade, 0.0, 0.88));
+              }
+            }
           }
         }
 
@@ -579,11 +599,11 @@ export function createOceanMaterial(skyUniforms, shoreBounds) {
           col = mix(col, vec3(0.86, 0.93, 0.96), clamp(cap, 0.0, 0.36));
         }
 
-        // Seamless aerial perspective melting the vast ocean into the exact horizon sky color
+        // Seamless aerial perspective melting the vast ocean into the EXACT scene fog & horizon sky color
         vec3 hazeDir = normalize(vec3(vWorldPos.x - cameraPosition.x, 0.02, vWorldPos.z - cameraPosition.z));
         vec3 horizonCol = computeAtmosphere(hazeDir, L, uOvercast, uNight);
-        float fogAmt = 1.0 - exp(-pow(dist * mix(0.00145, 0.0042, uOvercast * 0.55), 1.7));
-        col = mix(col, horizonCol, clamp(fogAmt, 0.0, 1.0));
+        vec3 targetFogCol = mix(horizonCol, uFogColor, clamp(uOvercast * 0.85 + uNight * 0.70 + smoothstep(0.008, 0.06, uFogDensity) * 0.95, 0.0, 1.0));
+        col = mix(col, targetFogCol, fogAmt);
 
         gl_FragColor = vec4(col, 1.0);
       }

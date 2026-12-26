@@ -614,6 +614,26 @@ class SoundEngine {
     s.start(t, Math.random() * 1.2, 0.27);
   }
 
+  // Realistic rolling distant Karadeniz thunderstorm rumble
+  playThunder(intensity = 0.7) {
+    if (!this.ctx || this.muted || !this.brownBuf) return;
+    const t = this.ctx.currentTime;
+    const s = this.ctx.createBufferSource();
+    s.buffer = this.brownBuf;
+    const lp = this.ctx.createBiquadFilter();
+    lp.type = 'lowpass';
+    lp.frequency.setValueAtTime(160, t);
+    lp.frequency.exponentialRampToValueAtTime(38, t + 2.8);
+    const g = this.ctx.createGain();
+    g.gain.setValueAtTime(0.001, t);
+    g.gain.linearRampToValueAtTime(0.65 * intensity, t + 0.16);
+    g.gain.exponentialRampToValueAtTime(0.18 * intensity, t + 0.9);
+    g.gain.linearRampToValueAtTime(0.32 * intensity, t + 1.35);
+    g.gain.exponentialRampToValueAtTime(0.001, t + 3.1);
+    s.connect(lp); lp.connect(g); g.connect(this.master);
+    s.start(t, Math.random() * 0.8, 3.2);
+  }
+
   // Subtle heavy breathing exhale when survivor sprint stamina is low
   playBreath(intensity = 0.5) {
     if (!this.ctx || this.muted || !this.pinkBuf || intensity < 0.25) return;

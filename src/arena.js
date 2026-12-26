@@ -284,20 +284,20 @@ export function createArena(scene, physics) {
     },
     pafuli: {
       id: 'pafuli', label: 'PAFULİ GİYİM', named: true,
-      cx: pf.x, cz: pf.z, hw: pf.w * 0.48, hd: pf.d * 0.48, floorY: pf.y, height: pf.h,
+      cx: pf.x, cz: pf.z, hw: pf.w * 0.50, hd: pf.d * 0.50, yaw: -18.9 * Math.PI / 180, floorY: pf.y, height: pf.h,
       hp: 210, maxHp: 210, collapsing: false, collapsed: false, collapseProgress: 0, rubbleSpawned: 0, entries: [],
     },
     altinzade: {
       id: 'altinzade', label: 'ALTINZADE KUYUMCULUK', named: true,
-      cx: az.x, cz: az.z, hw: az.w * 0.48, hd: az.d * 0.48, floorY: az.y, height: az.h,
+      cx: az.x, cz: az.z, hw: az.w * 0.50, hd: az.d * 0.50, yaw: -18.9 * Math.PI / 180, floorY: az.y, height: az.h,
       hp: 210, maxHp: 210, collapsing: false, collapsed: false, collapseProgress: 0, rubbleSpawned: 0, entries: [],
     },
-    kuy_n0: { id: 'kuy_n0', label: 'ATARACI (ÇARŞI)', named: true, cx: -4.34, cz: -13.78, hw: 0.16, hd: 0.12, floorY: 0.19, height: 0.24, hp: 175, maxHp: 175, collapsing: false, collapsed: false, collapseProgress: 0, rubbleSpawned: 0, entries: [] },
-    kuy_n1: { id: 'kuy_n1', label: 'ATASAY KUYUMCULUK', named: true, cx: -3.99, cz: -13.66, hw: 0.18, hd: 0.12, floorY: 0.20, height: 0.28, hp: 185, maxHp: 185, collapsing: false, collapsed: false, collapseProgress: 0, rubbleSpawned: 0, entries: [] },
-    kuy_n2: { id: 'kuy_n2', label: 'NAYLA KUYUMCULUK', named: true, cx: -3.63, cz: -13.54, hw: 0.18, hd: 0.12, floorY: 0.20, height: 0.31, hp: 190, maxHp: 190, collapsing: false, collapsed: false, collapseProgress: 0, rubbleSpawned: 0, entries: [] },
-    kuy_n3: { id: 'kuy_n3', label: 'BOYNER (ÇARŞI)', named: true, cx: -3.26, cz: -13.41, hw: 0.19, hd: 0.12, floorY: 0.21, height: 0.30, hp: 195, maxHp: 195, collapsing: false, collapsed: false, collapseProgress: 0, rubbleSpawned: 0, entries: [] },
-    kuy_s0: { id: 'kuy_s0', label: 'VENZA / HA BU', named: true, cx: -4.27, cz: -13.69, hw: 0.16, hd: 0.12, floorY: 0.19, height: 0.24, hp: 175, maxHp: 175, collapsing: false, collapsed: false, collapseProgress: 0, rubbleSpawned: 0, entries: [] },
-    kuy_s1: { id: 'kuy_s1', label: 'KEÇOĞLU KUYUMCULUK', named: true, cx: -3.95, cz: -13.58, hw: 0.15, hd: 0.12, floorY: 0.20, height: 0.29, hp: 185, maxHp: 185, collapsing: false, collapsed: false, collapseProgress: 0, rubbleSpawned: 0, entries: [] },
+    kuy_n0: { id: 'kuy_n0', label: 'ATARACI (ÇARŞI)', named: true, cx: -4.255, cz: -14.196, hw: 0.16, hd: 0.105, yaw: -18.9 * Math.PI / 180, floorY: 0.19, height: 0.26, hp: 175, maxHp: 175, collapsing: false, collapsed: false, collapseProgress: 0, rubbleSpawned: 0, entries: [] },
+    kuy_n1: { id: 'kuy_n1', label: 'ATASAY KUYUMCULUK', named: true, cx: -3.915, cz: -14.079, hw: 0.18, hd: 0.105, yaw: -18.9 * Math.PI / 180, floorY: 0.20, height: 0.30, hp: 185, maxHp: 185, collapsing: false, collapsed: false, collapseProgress: 0, rubbleSpawned: 0, entries: [] },
+    kuy_n2: { id: 'kuy_n2', label: 'NAYLA KUYUMCULUK', named: true, cx: -3.555, cz: -13.956, hw: 0.18, hd: 0.105, yaw: -18.9 * Math.PI / 180, floorY: 0.20, height: 0.33, hp: 190, maxHp: 190, collapsing: false, collapsed: false, collapseProgress: 0, rubbleSpawned: 0, entries: [] },
+    kuy_n3: { id: 'kuy_n3', label: 'BOYNER (ÇARŞI)', named: true, cx: -3.185, cz: -13.835, hw: 0.19, hd: 0.11, yaw: -18.9 * Math.PI / 180, floorY: 0.21, height: 0.32, hp: 195, maxHp: 195, collapsing: false, collapsed: false, collapseProgress: 0, rubbleSpawned: 0, entries: [] },
+    kuy_s0: { id: 'kuy_s0', label: 'VENZA / HA BU', named: true, cx: -4.409, cz: -13.745, hw: 0.16, hd: 0.115, yaw: -18.9 * Math.PI / 180, floorY: 0.19, height: 0.26, hp: 175, maxHp: 175, collapsing: false, collapsed: false, collapseProgress: 0, rubbleSpawned: 0, entries: [] },
+    kuy_s1: { id: 'kuy_s1', label: 'KEÇOĞLU KUYUMCULUK', named: true, cx: -4.099, cz: -13.634, hw: 0.15, hd: 0.12, yaw: -18.9 * Math.PI / 180, floorY: 0.20, height: 0.31, hp: 185, maxHp: 185, collapsing: false, collapsed: false, collapseProgress: 0, rubbleSpawned: 0, entries: [] },
   };
 
   // Named structural buildings rebalanced: punchy yet tactical (~2 direct 105mm on blocks, ~2-3 on landmarks; ~15-22 30mm bursts!)
@@ -734,14 +734,28 @@ export function createArena(scene, physics) {
     return `[E] ${dr.label} Kapısını ${dr.open ? 'Kapat' : 'Aç'}`;
   }
 
+  const COVER_KEYS = [
+    'mosque', 'restaurant', 'cayhane', 'toki', 'ziraat', 'belediye',
+    'pafuli', 'altinzade',
+    'kuy_n0', 'kuy_n1', 'kuy_n2', 'kuy_n3', 'kuy_s0', 'kuy_s1',
+  ];
+
   function isInsideBuilding(pos, b) {
-    return Math.abs(pos.x - b.cx) < b.hw && Math.abs(pos.z - b.cz) < b.hd;
+    const dx = pos.x - b.cx;
+    const dz = pos.z - b.cz;
+    if (b.yaw) {
+      const c = Math.cos(b.yaw), s = Math.sin(b.yaw);
+      const lx = dx * c - dz * s;
+      const lz = dx * s + dz * c;
+      return Math.abs(lx) < b.hw && Math.abs(lz) < b.hd;
+    }
+    return Math.abs(dx) < b.hw && Math.abs(dz) < b.hd;
   }
 
   function getBuildingAt(pos) {
-    for (const key of ['mosque', 'restaurant', 'cayhane', 'toki', 'ziraat', 'belediye']) {
+    for (const key of COVER_KEYS) {
       const b = buildings[key];
-      if (isInsideBuilding(pos, b)) {
+      if (b && isInsideBuilding(pos, b)) {
         return {
           id: b.id, label: b.label,
           hp: Math.max(0, Math.round(b.hp)), maxHp: b.maxHp,
@@ -754,9 +768,9 @@ export function createArena(scene, physics) {
   }
 
   function hasOverheadCover(pos) {
-    for (const key of ['mosque', 'restaurant', 'cayhane', 'toki', 'ziraat', 'belediye']) {
+    for (const key of COVER_KEYS) {
       const b = buildings[key];
-      if (b.collapsed || b.collapsing) continue;
+      if (!b || b.collapsed || b.collapsing) continue;
       if (isInsideBuilding(pos, b)) return true;
     }
     return false;

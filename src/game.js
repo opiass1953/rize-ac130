@@ -12,7 +12,7 @@ import { LOBBY, ARENA, PLAYER, MATCH, CHARACTER_OPTIONS } from './config.js';
 import { createCharacterMesh } from './character.js?v=3';
 import { createPhysicsFX } from './physics.js?v=11';
 import { createAC130 } from './ac130.js?v=8';
-import { createArena } from './arena.js?v=21';
+import { createArena } from './arena.js?v=22';
 import { createNetwork } from './network.js?v=5';
 import { sfx } from './audio.js?v=8';
 

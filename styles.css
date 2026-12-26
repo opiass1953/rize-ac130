@@ -290,7 +290,30 @@ input[type="text"]:focus, select:focus { border-color: var(--accent); }
   box-shadow: 0 0 4px rgba(0,0,0,0.9); transform: translate(-50%, -50%);
   pointer-events: none; z-index: 21;
 }
+#threat-arc {
+  position: fixed; left: 50%; top: 50%; width: 88px; height: 88px;
+  margin-left: -44px; margin-top: -44px;
+  pointer-events: none; z-index: 20; opacity: 0;
+  transition: opacity 0.2s ease;
+}
+#threat-arc i {
+  position: absolute; left: 50%; top: 0; width: 16px; height: 4px;
+  margin-left: -8px; border-radius: 99px;
+  background: linear-gradient(90deg, transparent, #ff6b35, transparent);
+  box-shadow: 0 0 10px rgba(255,107,53,0.95);
+}
+#flir-flash-overlay {
+  position: fixed; inset: 0; pointer-events: none; z-index: 26;
+  opacity: 0; background: rgba(255, 255, 255, 0.92);
+  transition: opacity 0.08s ease-out;
+}
+#flir-range { font-size: 0.78rem; opacity: 0.86; letter-spacing: 0.08em; }
 .flir-reloading { color: #fbbf24 !important; }
+.mil-reticle { transition: transform 0.07s ease-out; }
+#lobby-count {
+  display: inline-block; margin-left: 6px; padding: 1px 6px; border-radius: 99px;
+  background: rgba(63,184,141,0.22); color: #7ef0c4; font-size: 0.65rem;
+}
 
 /* Killfeed */
 .killfeed {

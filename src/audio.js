@@ -8,6 +8,9 @@ class SoundEngine {
     this.reverb = null;
     this.shaper = null;
     this.engineGain = null;
+    this.oceanGain = null;
+    this.oceanSwellLP = null;
+    this.oceanSurfBP = null;
     this.propOscs = [];
     this.propLfo = null;
     this.pinkBuf = null;
@@ -15,6 +18,7 @@ class SoundEngine {
     this.whiteBuf = null;
     this.muted = false;
     this.lastHeartbeat = 0;
+    this.lastBreath = 0;
   }
 
   createSaturationCurve(amount = 18) {
@@ -147,6 +151,92 @@ class SoundEngine {
     engLP.connect(beatGain);
     beatGain.connect(this.engineGain);
     this.engineGain.connect(this.master);
+
+    // Gentle, realistic Karadeniz (Black Sea) coastal wave soundscape (ZERO harsh hiss!)
+    // Layer 1: Deep rolling swell (slow brown noise with ~9.5s ocean surge LFO)
+    this.oceanGain = this.ctx.createGain();
+    this.oceanGain.gain.value = 0.0;
+
+    const swellSrc = this.ctx.createBufferSource();
+    swellSrc.buffer = this.brownBuf;
+    swellSrc.loop = true;
+    this.oceanSwellLP = this.ctx.createBiquadFilter();
+    this.oceanSwellLP.type = 'lowpass';
+    this.oceanSwellLP.frequency.value = 210;
+    this.oceanSwellLP.Q.value = 0.65;
+    const swellGain = this.ctx.createGain();
+    swellGain.gain.value = 0.42;
+
+    const swellLfo = this.ctx.createOscillator();
+    swellLfo.type = 'sine';
+    swellLfo.frequency.value = 0.11; // ~9s realistic Black Sea wave period
+    const swellAmp = this.ctx.createGain();
+    swellAmp.gain.value = 0.24;
+    const swellFreqMod = this.ctx.createGain();
+    swellFreqMod.gain.value = 115;
+    swellLfo.connect(swellAmp);
+    swellAmp.connect(swellGain.gain);
+    swellLfo.connect(swellFreqMod);
+    swellFreqMod.connect(this.oceanSwellLP.frequency);
+    swellLfo.start();
+    swellSrc.connect(this.oceanSwellLP);
+    this.oceanSwellLP.connect(swellGain);
+    swellGain.connect(this.oceanGain);
+    swellSrc.start(0, 0.3);
+
+    // Layer 2: Soft receding surf & pebbles wash (offset ~5.6s LFO cycle)
+    const surfSrc = this.ctx.createBufferSource();
+    surfSrc.buffer = this.pinkBuf;
+    surfSrc.loop = true;
+    this.oceanSurfBP = this.ctx.createBiquadFilter();
+    this.oceanSurfBP.type = 'bandpass';
+    this.oceanSurfBP.frequency.value = 620;
+    this.oceanSurfBP.Q.value = 0.55;
+    const surfGain = this.ctx.createGain();
+    surfGain.gain.value = 0.09;
+
+    const surfLfo = this.ctx.createOscillator();
+    surfLfo.type = 'sine';
+    surfLfo.frequency.value = 0.18;
+    const surfAmp = this.ctx.createGain();
+    surfAmp.gain.value = 0.065;
+    const surfFreqMod = this.ctx.createGain();
+    surfFreqMod.gain.value = 310;
+    surfLfo.connect(surfAmp);
+    surfAmp.connect(surfGain.gain);
+    surfLfo.connect(surfFreqMod);
+    surfFreqMod.connect(this.oceanSurfBP.frequency);
+    surfLfo.start();
+    surfSrc.connect(this.oceanSurfBP);
+    this.oceanSurfBP.connect(surfGain);
+    surfGain.connect(this.oceanGain);
+    surfSrc.start(0, 1.1);
+
+    // Layer 3: Subtle airy coastal breeze whisper
+    const breezeSrc = this.ctx.createBufferSource();
+    breezeSrc.buffer = this.pinkBuf;
+    breezeSrc.loop = true;
+    const breezeHP = this.ctx.createBiquadFilter();
+    breezeHP.type = 'highpass';
+    breezeHP.frequency.value = 920;
+    const breezeGain = this.ctx.createGain();
+    breezeGain.gain.value = 0.025;
+    breezeSrc.connect(breezeHP);
+    breezeHP.connect(breezeGain);
+    breezeGain.connect(this.oceanGain);
+    breezeSrc.start(0, 0.7);
+
+    this.oceanGain.connect(this.master);
+  }
+
+  setOceanLevel(level) {
+    if (!this.oceanGain || !this.ctx) return;
+    const c = Math.max(0, Math.min(1, level));
+    const t = this.ctx.currentTime;
+    this.oceanGain.gain.setTargetAtTime(c * 0.46, t, 0.35);
+    if (this.oceanSurfBP) {
+      this.oceanSurfBP.frequency.setTargetAtTime(480 + c * 320, t, 0.4);
+    }
   }
 
   setMuted(m) {
@@ -454,6 +544,46 @@ class SoundEngine {
     g.gain.exponentialRampToValueAtTime(0.001, t + 1.95);
     s.connect(lp); lp.connect(g); g.connect(this.master);
     s.start(t, Math.random() * 0.5, 2.0);
+  }
+
+  // Realistic wooden/brass hinged door swing sound
+  playDoorCreak(opening = true) {
+    if (!this.ctx || this.muted || !this.pinkBuf) return;
+    const t = this.ctx.currentTime;
+    const s = this.ctx.createBufferSource();
+    s.buffer = this.pinkBuf;
+    const bp = this.ctx.createBiquadFilter();
+    bp.type = 'bandpass';
+    bp.frequency.setValueAtTime(opening ? 320 : 540, t);
+    bp.frequency.exponentialRampToValueAtTime(opening ? 640 : 260, t + 0.22);
+    bp.Q.value = 3.6;
+    const g = this.ctx.createGain();
+    g.gain.setValueAtTime(0.001, t);
+    g.gain.linearRampToValueAtTime(0.095, t + 0.03);
+    g.gain.exponentialRampToValueAtTime(0.001, t + 0.25);
+    s.connect(bp); bp.connect(g); g.connect(this.master);
+    s.start(t, Math.random() * 1.2, 0.27);
+  }
+
+  // Subtle heavy breathing exhale when survivor sprint stamina is low
+  playBreath(intensity = 0.5) {
+    if (!this.ctx || this.muted || !this.pinkBuf || intensity < 0.25) return;
+    const now = this.ctx.currentTime;
+    if (now - this.lastBreath < 1.15) return;
+    this.lastBreath = now;
+    const s = this.ctx.createBufferSource();
+    s.buffer = this.pinkBuf;
+    const bp = this.ctx.createBiquadFilter();
+    bp.type = 'bandpass';
+    bp.frequency.setValueAtTime(620, now);
+    bp.frequency.exponentialRampToValueAtTime(340, now + 0.42);
+    bp.Q.value = 1.6;
+    const g = this.ctx.createGain();
+    g.gain.setValueAtTime(0.001, now);
+    g.gain.linearRampToValueAtTime(0.055 * intensity, now + 0.09);
+    g.gain.exponentialRampToValueAtTime(0.001, now + 0.46);
+    s.connect(bp); bp.connect(g); g.connect(this.master);
+    s.start(now, Math.random() * 1.2, 0.48);
   }
 }
 

@@ -1177,7 +1177,7 @@ function checkReady() {
   }
 }
 
-gltfLoader.load(`./assets/rize_map.glb?v=10`, (gltf) => {
+gltfLoader.load(`./assets/rize_map.glb?v=11`, (gltf) => {
   const root = gltf.scene;
   root.traverse((child) => {
     if (!child.isMesh) return;

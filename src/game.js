@@ -104,6 +104,7 @@ const gunnerCrosshair = document.getElementById('gunner-crosshair');
 const flirStatusEl = document.getElementById('flir-status');
 const gunnerAliveEl = document.getElementById('gunner-alive');
 const hitmarkerEl = document.getElementById('hitmarker');
+const pointerLockHint = document.getElementById('pointer-lock-hint');
 const transitNotice = document.getElementById('transit-notice');
 const transitEta = document.getElementById('transit-eta');
 const transitCamName = document.getElementById('transit-cam-name');
@@ -916,6 +917,7 @@ function handlePhaseTransition(phase) {
     gunnerHud.classList.add('hidden');
     survivorHud.classList.add('hidden');
     if (!inEntryScreen) lobbyHud.classList.remove('hidden');
+    updatePointerLockHint();
   } else if (phase === 'ROLE_REVEAL') {
     sfx.playRoleSting();
     lobbyHud.classList.add('hidden');
@@ -940,7 +942,6 @@ function handlePhaseTransition(phase) {
     transitElapsed = 0; // Start smooth 60 FPS takeoff clock from 0!
     if (isMyRole('gunner')) {
       document.body.classList.add('gunner-active');
-      if (document.pointerLockElement) document.exitPointerLock();
       gunnerHud.classList.remove('hidden');
       flirHudLayer.classList.add('hidden');
       transitNotice.classList.remove('hidden');
@@ -950,11 +951,12 @@ function handlePhaseTransition(phase) {
       survivorHud.classList.remove('hidden');
       gunnerHud.classList.add('hidden');
     }
+    requestGamePointerLock();
+    updatePointerLockHint();
   } else if (phase === 'ACTIVE_COMBAT') {
     transitNotice.classList.add('hidden');
     if (isMyRole('gunner')) {
       document.body.classList.add('gunner-active');
-      if (document.pointerLockElement) document.exitPointerLock();
       gunnerHud.classList.remove('hidden');
       flirHudLayer.classList.remove('hidden');
       survivorHud.classList.add('hidden');
@@ -967,9 +969,12 @@ function handlePhaseTransition(phase) {
       gunnerHud.classList.add('hidden');
       camera.fov = 58; camera.updateProjectionMatrix();
     }
+    requestGamePointerLock();
+    updatePointerLockHint();
   } else if (phase === 'ROUND_END') {
     document.body.classList.remove('gunner-active');
     if (document.pointerLockElement) document.exitPointerLock();
+    updatePointerLockHint();
     setThermalVisuals('color');
     gunnerHud.classList.add('hidden');
     survivorHud.classList.add('hidden');
@@ -1160,6 +1165,7 @@ function updateHUD() {
       gunnerVisionEl.textContent = thermalMode === 'whitehot' ? 'FLIR' : 'TV';
     }
   }
+  updatePointerLockHint();
 }
 
 // ===== LOAD RIZE MAP & AC-130 =====
@@ -1257,6 +1263,32 @@ const keys = new Set();
 let draggingCam = false;
 let lastMouse = { x: 0, y: 0 };
 
+function shouldLockPointer() {
+  return !inEntryScreen && (gameState.phase === 'HIDE_AND_TAKEOFF' || gameState.phase === 'ACTIVE_COMBAT');
+}
+function isPointerLocked() {
+  return document.pointerLockElement === renderer.domElement;
+}
+function requestGamePointerLock() {
+  if (!shouldLockPointer() || isPointerLocked() || !renderer.domElement.requestPointerLock) return;
+  try {
+    const pr = renderer.domElement.requestPointerLock();
+    if (pr && typeof pr.catch === 'function') pr.catch(() => {});
+  } catch {}
+}
+function updatePointerLockHint() {
+  if (!pointerLockHint) return;
+  pointerLockHint.classList.toggle('hidden', !shouldLockPointer() || isPointerLocked());
+}
+document.addEventListener('pointerlockchange', () => {
+  if (!isPointerLocked()) {
+    firingHeld = false;
+    draggingCam = false;
+  }
+  updatePointerLockHint();
+});
+document.addEventListener('pointerlockerror', () => updatePointerLockHint());
+
 window.addEventListener('keydown', (e) => {
   if (document.activeElement === nickInput || document.activeElement === serverInput) return;
   sfx.unlock();
@@ -1312,6 +1344,10 @@ renderer.domElement.addEventListener('contextmenu', (e) => e.preventDefault());
 renderer.domElement.addEventListener('pointerdown', (e) => {
   if (inEntryScreen) return;
   sfx.unlock();
+  // Always lock pointer during active play (both gunner & survivor!) so cursor never leaves window
+  if (shouldLockPointer() && !isPointerLocked()) {
+    requestGamePointerLock();
+  }
   if (gameState.phase === 'ACTIVE_COMBAT' && isMyRole('gunner')) {
     if (e.button === 0) { firingHeld = true; tryFireGunner(); }
     if (e.button === 2) {
@@ -1336,13 +1372,6 @@ renderer.domElement.addEventListener('pointerdown', (e) => {
   if (e.button === 0 || e.button === 2) {
     draggingCam = true;
     lastMouse = { x: e.clientX, y: e.clientY };
-    // Smooth first-person pointer lock for survivors!
-    if (!isMyRole('gunner') && (gameState.phase === 'HIDE_AND_TAKEOFF' || gameState.phase === 'ACTIVE_COMBAT') && renderer.domElement.requestPointerLock) {
-      try {
-        const pr = renderer.domElement.requestPointerLock();
-        if (pr && typeof pr.catch === 'function') pr.catch(() => {});
-      } catch {}
-    }
   }
 });
 window.addEventListener('pointerup', () => { firingHeld = false; draggingCam = false; });
@@ -1352,12 +1381,19 @@ window.addEventListener('pointermove', (e) => {
   ndcMouse.y = -(e.clientY / window.innerHeight) * 2 + 1;
 
   if (gameState.phase === 'ACTIVE_COMBAT' && isMyRole('gunner')) {
-    // Smoothly slew center-locked camera gimbal across Rize plaza (never clips plane wing!)
-    gunnerAimOffset.set(ndcMouse.x * 1.45, ndcMouse.y * 1.05);
+    if (isPointerLocked()) {
+      // Relative pointer-locked gimbal slew (zoom-scaled, cursor NEVER leaves screen!)
+      const zoomScale = THREE.MathUtils.clamp(camera.fov / zoomFovs[0], 0.22, 1.0);
+      gunnerAimOffset.x = THREE.MathUtils.clamp(gunnerAimOffset.x + e.movementX * 0.0032 * zoomScale, -1.85, 1.85);
+      gunnerAimOffset.y = THREE.MathUtils.clamp(gunnerAimOffset.y - e.movementY * 0.0032 * zoomScale, -1.45, 1.45);
+    } else {
+      // Fallback before first click / after Esc
+      gunnerAimOffset.set(ndcMouse.x * 1.45, ndcMouse.y * 1.05);
+    }
     return;
   }
 
-  if (document.pointerLockElement === renderer.domElement) {
+  if (isPointerLocked()) {
     camYaw -= e.movementX * 0.0028;
     camPitch = THREE.MathUtils.clamp(camPitch + e.movementY * 0.0025, -1.25, 1.35);
     return;

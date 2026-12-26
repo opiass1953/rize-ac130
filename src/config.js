@@ -90,8 +90,8 @@ export const ARENA = {
   ziraat: { x: -4.469, y: 0.098, z: -15.408, w: 0.36, d: 0.38, h: 0.26, doorSide: 'south' },
   // Exact match to DTD_BLDG_Toki_3 (Rize Belediyesi Sosyal Tesis / Kafe)
   belediye: { x: -4.017, y: 0.098, z: -15.194, w: 0.34, d: 0.34, h: 0.25, doorSide: 'south' },
-  // Google Maps exact: Pafuli Giyim / Kutlu Han (#38 Kazım Karabekir Cd., Kuyumcular Sokağı)
-  pafuli: { x: -3.749, y: 0.212, z: -13.482, w: 0.42, d: 0.30, h: 0.31, doorSide: 'north' },
+  // Google Maps exact: Pafuli Giyim (NORTH side of Kuyumcular Sokağı, small narrow vertical shop facing south!)
+  pafuli: { x: -3.555, y: 0.212, z: -13.956, w: 0.235, d: 0.228, h: 0.37, doorSide: 'south' },
   // Google Maps exact: Altınzade Kuyumculuk (#53 Kazım Karabekir Cd., Kuyumcular Sokağı)
   altinzade: { x: -3.348, y: 0.218, z: -13.356, w: 0.38, d: 0.28, h: 0.30, doorSide: 'north' },
   // Kuyumcular Sokağı (Tarihi Rize Çarşısı) axis points

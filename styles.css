@@ -138,11 +138,12 @@ canvas { display: block; width: 100%; height: 100%; }
   color: #fde047;
 }
 
-/* Binoculars Dual-Lens Overlay */
+/* Binoculars Dual-Lens SVG Overlay */
 .bino-overlay {
-  position: fixed; inset: 0; z-index: 16; pointer-events: none;
-  background: radial-gradient(circle at 36% 50%, transparent 0 22%, rgba(2,6,10,0.96) 27%),
-              radial-gradient(circle at 64% 50%, transparent 0 22%, rgba(2,6,10,0.96) 27%);
+  position: fixed; inset: 0; z-index: 16; pointer-events: none; overflow: hidden;
+}
+.bino-svg {
+  position: absolute; inset: 0; width: 100%; height: 100%; display: block;
 }
 .bino-lenses {
   position: absolute; inset: 0; display: flex; align-items: center; justify-content: center;

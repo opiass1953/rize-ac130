@@ -12,8 +12,8 @@ import { LOBBY, ARENA, PLAYER, MATCH, CHARACTER_OPTIONS } from './config.js';
 import { createCharacterMesh } from './character.js?v=3';
 import { createPhysicsFX } from './physics.js?v=11';
 import { createAC130 } from './ac130.js?v=8';
-import { createArena } from './arena.js?v=22';
-import { createNetwork } from './network.js?v=6';
+import { createArena } from './arena.js?v=23';
+import { createNetwork } from './network.js?v=7';
 import { sfx } from './audio.js?v=9';
 import { buildIglaMesh, createFlareSalvoFX, createIglaMissileFX } from './igla.js?v=1';
 
@@ -1152,7 +1152,7 @@ function checkReady() {
   }
 }
 
-gltfLoader.load(`./assets/rize_map.glb?v=8`, (gltf) => {
+gltfLoader.load(`./assets/rize_map.glb?v=9`, (gltf) => {
   const root = gltf.scene;
   root.traverse((child) => {
     if (!child.isMesh) return;
@@ -1753,7 +1753,8 @@ function animate() {
     binoOverlay.classList.toggle('hidden', !showBino);
     if (showBino && binoReadout) {
       const mDist = Math.round(ac130.root.position.distanceTo(myPos) * 100);
-      binoReadout.textContent = `AC-130 · ${mDist}m · 4x`;
+      const distStr = mDist >= 1000 ? `${(mDist / 1000).toFixed(1)}km` : `${mDist}m`;
+      binoReadout.textContent = `AC-130 · ${distStr} · 4x`;
     }
   }
   const showIglaVM = isSurvPlay && survActiveSlot === 2 && iHoldIgla() && !binoActive;

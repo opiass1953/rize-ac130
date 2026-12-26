@@ -32,7 +32,7 @@ const IGLA_SPAWN_SPOTS = [
   { buildingId: 'toki', label: 'Çarşı / TOKİ', x: -3.25, y: 0.153, z: -15.47 },
   { buildingId: 'ziraat', label: 'Ziraat Bankası', x: -4.469, y: 0.103, z: -15.408 },
   { buildingId: 'belediye', label: 'Belediye', x: -4.017, y: 0.103, z: -15.194 },
-  { buildingId: 'pafuli', label: 'Pafuli Giyim', x: -3.749, y: 0.217, z: -13.482 },
+  { buildingId: 'pafuli', label: 'Pafuli Giyim', x: -3.555, y: 0.217, z: -13.956 },
   { buildingId: 'altinzade', label: 'Altınzade Kuyumculuk', x: -3.348, y: 0.223, z: -13.356 },
 ];
 function rollIglaSpawn() {

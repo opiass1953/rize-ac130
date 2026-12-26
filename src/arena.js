@@ -40,9 +40,11 @@ export function createArena(scene, physics) {
   const floorCache = new Map();
   let nextId = 1;
 
+  // Use decay=0 on this 0.01 BU/m scale map so PointLights NEVER cause 1/r^2 white flashbang blowout
+  // when players stand close to interior walls, desks, or ceilings!
   const interiorLights = [];
-  function addInteriorLight(x, y, z, color = '#ffdfb0', intensity = 0.85, dist = 0.78, nightMul = 1.95) {
-    const l = new THREE.PointLight(color, intensity, dist, 2);
+  function addInteriorLight(x, y, z, color = '#ffdfb0', intensity = 0.45, dist = 0.48, nightMul = 0.65) {
+    const l = new THREE.PointLight(color, intensity, dist, 0);
     l.position.set(x, y, z);
     l.userData._baseIntensity = intensity;
     l.userData._baseDist = dist;
@@ -53,8 +55,8 @@ export function createArena(scene, physics) {
 
   function setNightBoost(boost = 0) {
     for (const l of interiorLights) {
-      const mul = 1.0 + boost * (l.userData._nightMul ?? 1.95);
-      const dMul = 1.0 + boost * 0.45;
+      const mul = 1.0 + boost * (l.userData._nightMul ?? 0.65);
+      const dMul = 1.0 + boost * 0.25;
       l.intensity = l.userData._baseIntensity * mul;
       l.distance = l.userData._baseDist * dMul;
     }
@@ -69,26 +71,26 @@ export function createArena(scene, physics) {
   const pf = ARENA.pafuli;
   const az = ARENA.altinzade;
 
-  addInteriorLight(mq.x, mq.y + 0.11, mq.z, '#ffe4b5', 0.95, 0.75);
-  addInteriorLight(rs.x, rs.y + 0.10, rs.z, '#ffd9a0', 0.85, 0.78);
-  addInteriorLight(ch.x, ch.y + 0.075, ch.z, '#fff0c8', 0.75, 0.62);
-  addInteriorLight(tk.x, tk.y + 0.10, tk.z, '#e8f1ff', 0.85, 0.88);
-  addInteriorLight(zr.x, zr.y + 0.10, zr.z, '#e2f2ff', 0.85, 0.82);
-  addInteriorLight(bl.x, bl.y + 0.10, bl.z, '#ffeed2', 0.85, 0.82);
+  addInteriorLight(mq.x, mq.y + 0.11, mq.z, '#ffe4b5', 0.46, 0.48, 0.70);
+  addInteriorLight(rs.x, rs.y + 0.10, rs.z, '#ffd9a0', 0.42, 0.48, 0.65);
+  addInteriorLight(ch.x, ch.y + 0.075, ch.z, '#fff0c8', 0.40, 0.42, 0.60);
+  addInteriorLight(tk.x, tk.y + 0.10, tk.z, '#e8f1ff', 0.36, 0.56, 0.55);
+  addInteriorLight(zr.x, zr.y + 0.10, zr.z, '#e2f2ff', 0.36, 0.52, 0.55);
+  addInteriorLight(bl.x, bl.y + 0.10, bl.z, '#ffeed2', 0.38, 0.52, 0.55);
   // Warm lights inside Pafuli Giyim, Altınzade Kuyumculuk & along Kuyumcular Sokağı!
-  if (pf) addInteriorLight(pf.x, pf.y + 0.068, pf.z, '#fff2d8', 1.15, 0.58);
-  if (az) addInteriorLight(az.x, az.y + 0.068, az.z, '#ffe082', 1.25, 0.55);
+  if (pf) addInteriorLight(pf.x, pf.y + 0.068, pf.z, '#fff2d8', 0.44, 0.42, 0.65);
+  if (az) addInteriorLight(az.x, az.y + 0.068, az.z, '#ffe082', 0.48, 0.40, 0.70);
   if (ARENA.kuyumcularWest) {
-    addInteriorLight(ARENA.kuyumcularWest.x, ARENA.kuyumcularWest.y + 0.14, ARENA.kuyumcularWest.z, '#ffd580', 1.0, 0.70);
-    addInteriorLight(-3.82, 0.30, -13.78, '#ffdf9e', 0.9, 0.72);
-    addInteriorLight(-3.26, 0.30, -13.60, '#ffd580', 0.9, 0.70);
+    addInteriorLight(ARENA.kuyumcularWest.x, ARENA.kuyumcularWest.y + 0.14, ARENA.kuyumcularWest.z, '#ffd580', 0.42, 0.55, 0.75);
+    addInteriorLight(-3.82, 0.30, -13.78, '#ffdf9e', 0.38, 0.55, 0.70);
+    addInteriorLight(-3.26, 0.30, -13.60, '#ffd580', 0.38, 0.55, 0.70);
   }
 
-  // Lobby terrace warm lamp glows (kept gentle so cream pavers never blow out at night/fog!)
-  addInteriorLight(-4.38, LOBBY.floorY + 0.16, -20.14, '#ffe1a8', 0.22, 0.85, 0.25);
-  addInteriorLight(-3.42, LOBBY.floorY + 0.16, -20.14, '#ffe1a8', 0.22, 0.85, 0.25);
-  addInteriorLight(-4.38, LOBBY.floorY + 0.16, -19.42, '#ffe1a8', 0.22, 0.85, 0.25);
-  addInteriorLight(-3.42, LOBBY.floorY + 0.16, -19.42, '#ffe1a8', 0.22, 0.85, 0.25);
+  // Lobby terrace warm lamp glows (smooth soft pool, zero glare!)
+  addInteriorLight(-4.38, LOBBY.floorY + 0.16, -20.14, '#ffe1a8', 0.22, 0.65, 0.35);
+  addInteriorLight(-3.42, LOBBY.floorY + 0.16, -20.14, '#ffe1a8', 0.22, 0.65, 0.35);
+  addInteriorLight(-4.38, LOBBY.floorY + 0.16, -19.42, '#ffe1a8', 0.22, 0.65, 0.35);
+  addInteriorLight(-3.42, LOBBY.floorY + 0.16, -19.42, '#ffe1a8', 0.22, 0.65, 0.35);
 
   staticColliders.push({ type: 'circle', x: ARENA.clockTower.x, z: ARENA.clockTower.z, r: ARENA.clockTower.radius, buildingId: 'clock' });
 
@@ -118,7 +120,7 @@ export function createArena(scene, physics) {
     line.position.set(mq.x, mq.y + 0.012, mq.z + 0.01 + i * 0.032);
     root.add(line);
   }
-  addInteriorLight(mq.x, mq.y + 0.06, mq.z - mq.d * 0.56, '#ffd280', 1.1, 0.55); // Warm entrance glow at marble steps!
+  addInteriorLight(mq.x, mq.y + 0.06, mq.z - mq.d * 0.56, '#ffd280', 0.44, 0.42, 0.75); // Warm entrance glow at marble steps!
 
   function buildWallWithDoor(bId, label, cfg) {
     const t = 0.012; // slim accurate wall thickness

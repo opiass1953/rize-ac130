@@ -12,7 +12,7 @@ import { LOBBY, ARENA, PLAYER, MATCH, CHARACTER_OPTIONS } from './config.js';
 import { createCharacterMesh } from './character.js?v=3';
 import { createPhysicsFX } from './physics.js?v=11';
 import { createAC130 } from './ac130.js?v=8';
-import { createArena } from './arena.js?v=20';
+import { createArena } from './arena.js?v=21';
 import { createNetwork } from './network.js?v=5';
 import { sfx } from './audio.js?v=8';
 
@@ -210,7 +210,7 @@ const renderTarget = new THREE.WebGLRenderTarget(window.innerWidth, window.inner
 const composer = new EffectComposer(renderer, renderTarget);
 composer.addPass(new RenderPass(scene, camera));
 // Half-res bloom = 2x faster post-processing with identical soft cinematic glow!
-const bloomPass = new UnrealBloomPass(new THREE.Vector2(Math.floor(window.innerWidth / 2), Math.floor(window.innerHeight / 2)), 0.14, 0.38, 1.15);
+const bloomPass = new UnrealBloomPass(new THREE.Vector2(Math.floor(window.innerWidth / 2), Math.floor(window.innerHeight / 2)), 0.12, 0.36, 1.38);
 composer.addPass(bloomPass);
 const flirPass = new ShaderPass(FLIRPostShader);
 composer.addPass(flirPass);
@@ -290,8 +290,8 @@ previewChar.group.position.copy(PREVIEW_POS);
 previewChar.getLabelSprite().visible = false;
 scene.add(previewChar.group);
 
-// Subtle studio key light so character outfit/hair/beard/hat are crystal clear even at Night or in Fog!
-const entryFillLight = new THREE.PointLight('#fff4e4', 0.24, 0.55, 2);
+// Subtle studio key light (decay=0 so close-range character preview never blows out!)
+const entryFillLight = new THREE.PointLight('#fff4e4', 0.72, 0.65, 0);
 entryFillLight.position.set(PREVIEW_POS.x + 0.05, PREVIEW_POS.y + 0.06, PREVIEW_POS.z - 0.09);
 entryFillLight.userData._thermalSkip = true;
 scene.add(entryFillLight);
@@ -452,7 +452,7 @@ const WEATHER_PRESETS = {
     hemiSky: '#1b2c4e', hemiGround: '#0a0f18', hemiIntensity: 0.22,
     fogColor: '#0b1322', fogDensity: 0.028, bgColor: '#060c18',
     exposure: 0.92, coverage: 0.36, overcast: 0.0, night: 1.0,
-    waveScale: 0.85, rainLevel: 0.0, nightBoost: 0.95, envIntensity: 0.16, bloomStrength: 0.20,
+    waveScale: 0.85, rainLevel: 0.0, nightBoost: 0.95, envIntensity: 0.16, bloomStrength: 0.13,
   },
 };
 

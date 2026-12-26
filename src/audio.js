@@ -11,6 +11,8 @@ class SoundEngine {
     this.oceanGain = null;
     this.oceanSwellLP = null;
     this.oceanSurfBP = null;
+    this.rainGain = null;
+    this.rainLP = null;
     this.propOscs = [];
     this.propLfo = null;
     this.pinkBuf = null;
@@ -227,6 +229,53 @@ class SoundEngine {
     breezeSrc.start(0, 0.7);
 
     this.oceanGain.connect(this.master);
+
+    // Realistic Karadeniz rain soundscape (layered steady shower + soft rooftop/leaf patter!)
+    this.rainGain = this.ctx.createGain();
+    this.rainGain.gain.value = 0.0;
+
+    const rainSrc = this.ctx.createBufferSource();
+    rainSrc.buffer = this.pinkBuf;
+    rainSrc.loop = true;
+    this.rainLP = this.ctx.createBiquadFilter();
+    this.rainLP.type = 'lowpass';
+    this.rainLP.frequency.value = 2600;
+    const rainHP = this.ctx.createBiquadFilter();
+    rainHP.type = 'highpass';
+    rainHP.frequency.value = 340;
+    const rainBody = this.ctx.createGain();
+    rainBody.gain.value = 0.28;
+    rainSrc.connect(rainHP);
+    rainHP.connect(this.rainLP);
+    this.rainLP.connect(rainBody);
+    rainBody.connect(this.rainGain);
+    rainSrc.start(0, 0.4);
+
+    const rainBedSrc = this.ctx.createBufferSource();
+    rainBedSrc.buffer = this.brownBuf;
+    rainBedSrc.loop = true;
+    const rainBedLP = this.ctx.createBiquadFilter();
+    rainBedLP.type = 'lowpass';
+    rainBedLP.frequency.value = 420;
+    const rainBedGain = this.ctx.createGain();
+    rainBedGain.gain.value = 0.14;
+    rainBedSrc.connect(rainBedLP);
+    rainBedLP.connect(rainBedGain);
+    rainBedGain.connect(this.rainGain);
+    rainBedSrc.start(0, 1.3);
+
+    this.rainGain.connect(this.master);
+  }
+
+  setRainLevel(level, indoors = false) {
+    if (!this.rainGain || !this.ctx) return;
+    const c = Math.max(0, Math.min(1, level));
+    const t = this.ctx.currentTime;
+    const vol = c * (indoors ? 0.14 : 0.34);
+    this.rainGain.gain.setTargetAtTime(vol, t, 0.35);
+    if (this.rainLP) {
+      this.rainLP.frequency.setTargetAtTime(indoors ? 950 : 2800, t, 0.35);
+    }
   }
 
   setOceanLevel(level) {

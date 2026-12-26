@@ -77,13 +77,13 @@ const ATMOSPHERE_GLSL = /* glsl */ `
     return (1.0 - g2) / (4.0 * 3.14159265 * pow(max(0.001, 1.0 + g2 - 2.0 * g * cosTheta), 1.5));
   }
 
-  // Physically-inspired Rayleigh + Mie atmospheric gradient (vivid noon blues, rich golden sunset)
-  vec3 computeAtmosphere(vec3 dir, vec3 sunDir) {
+  // Physically-inspired Rayleigh + Mie atmospheric gradient (vivid noon blues, rich golden sunset, overcast storm, starry Karadeniz night)
+  vec3 computeAtmosphere(vec3 dir, vec3 sunDir, float overcast, float night) {
     vec3 d = normalize(dir);
     vec3 s = normalize(sunDir);
     float y = max(d.y, 0.0);
     float sunElev = clamp(s.y, -0.05, 1.0);
-    float dusk = smoothstep(0.46, 0.06, sunElev);
+    float dusk = smoothstep(0.46, 0.06, sunElev) * (1.0 - night);
 
     // Rayleigh zenith to horizon gradient
     vec3 zenithDay = vec3(0.055, 0.24, 0.68);
@@ -98,7 +98,7 @@ const ATMOSPHERE_GLSL = /* glsl */ `
     vec3 zenithCol = mix(zenithDay, zenithDusk, dusk);
 
     // Optical air-mass falloff
-    float horizonFactor = pow(1.0 - y, mix(2.5, 3.8, dusk));
+    float horizonFactor = pow(max(0.0, 1.0 - y), mix(2.5, 3.8, dusk));
     vec3 col = mix(zenithCol, horizonCol, horizonFactor);
 
     // Subtle twilight violet-rose belt opposite the sun
@@ -109,13 +109,34 @@ const ATMOSPHERE_GLSL = /* glsl */ `
     float mie = hgPhase(cosSun, 0.80);
     float mieBroad = pow(max(cosSun, 0.0), 5.5);
     vec3 sunCol = mix(vec3(1.0, 0.95, 0.86), vec3(1.18, 0.48, 0.16), dusk);
-    col += sunCol * mie * mix(0.20, 0.58, dusk) * (0.35 + 0.65 * horizonFactor);
-    col += sunCol * mieBroad * mix(0.08, 0.34, dusk);
+    float sunVis = (1.0 - overcast * 0.88) * (1.0 - night);
+    col += sunCol * mie * mix(0.20, 0.58, dusk) * (0.35 + 0.65 * horizonFactor) * sunVis;
+    col += sunCol * mieBroad * mix(0.08, 0.34, dusk) * sunVis;
 
     // Crisp sun disc
     float disc = smoothstep(0.99935, 0.99974, cosSun);
     float corona = pow(max(cosSun, 0.0), 340.0) * 1.4;
-    col += sunCol * (disc * 14.0 + corona);
+    col += sunCol * (disc * 14.0 + corona) * (1.0 - overcast * 0.96) * (1.0 - night);
+
+    // Overcast Karadeniz slate-gray sky blend (cloudy / rain / fog)
+    if (overcast > 0.001) {
+      vec3 ovZenith = vec3(0.18, 0.22, 0.26);
+      vec3 ovHorizon = vec3(0.46, 0.51, 0.55);
+      vec3 ovCol = mix(ovZenith, ovHorizon, pow(max(0.0, 1.0 - y), 1.9));
+      col = mix(col, ovCol, clamp(overcast, 0.0, 1.0));
+    }
+
+    // Deep starry moonlit Karadeniz night sky blend
+    if (night > 0.001) {
+      vec3 nZenith = vec3(0.008, 0.015, 0.042);
+      vec3 nHorizon = vec3(0.032, 0.056, 0.105);
+      vec3 nCol = mix(nZenith, nHorizon, pow(max(0.0, 1.0 - y), 2.4));
+      float moonCos = dot(d, s);
+      float moonHalo = pow(max(moonCos, 0.0), 18.0) * 0.14 + pow(max(moonCos, 0.0), 180.0) * 0.45;
+      float moonDisc = smoothstep(0.99915, 0.99952, moonCos);
+      nCol += vec3(0.72, 0.84, 1.0) * (moonHalo + moonDisc * 2.8) * (1.0 - overcast * 0.85);
+      col = mix(col, nCol, clamp(night, 0.0, 1.0));
+    }
 
     return col;
   }
@@ -155,10 +176,10 @@ const ATMOSPHERE_GLSL = /* glsl */ `
   }
 
   // Fast cloud sample for cohesive ocean reflections
-  vec3 sampleFastClouds(vec3 dir, vec3 sunDir, float coverage, float time, vec3 baseSky) {
+  vec3 sampleFastClouds(vec3 dir, vec3 sunDir, float coverage, float time, float overcast, float night, vec3 baseSky) {
     if (dir.y <= 0.02 || coverage < 0.02) return baseSky;
     vec3 s = normalize(sunDir);
-    float dusk = smoothstep(0.46, 0.06, clamp(s.y, -0.05, 1.0));
+    float dusk = smoothstep(0.46, 0.06, clamp(s.y, -0.05, 1.0)) * (1.0 - night);
     float dist = 1650.0 / (dir.y + 0.11);
     vec3 p = dir * dist;
     float d = cloudDensity(p, 0.45, coverage, time);
@@ -171,7 +192,11 @@ const ATMOSPHERE_GLSL = /* glsl */ `
 
     vec3 sunTint = mix(vec3(1.16, 1.12, 1.04), vec3(1.42, 0.62, 0.28), dusk);
     vec3 shadowTint = mix(vec3(0.32, 0.42, 0.58), vec3(0.22, 0.19, 0.34), dusk);
-    vec3 cloudCol = mix(shadowTint, sunTint * (1.0 + silver * (1.0 - d)), clamp(lit * 1.2, 0.0, 1.0));
+    sunTint = mix(sunTint, vec3(0.56, 0.60, 0.64), overcast * 0.9);
+    shadowTint = mix(shadowTint, vec3(0.18, 0.21, 0.25), overcast * 0.9);
+    sunTint = mix(sunTint, vec3(0.16, 0.22, 0.34), night);
+    shadowTint = mix(shadowTint, vec3(0.02, 0.03, 0.06), night);
+    vec3 cloudCol = mix(shadowTint, sunTint * (1.0 + silver * (1.0 - d) * (1.0 - overcast * 0.7)), clamp(lit * 1.2, 0.0, 1.0));
     float fade = smoothstep(0.02, 0.16, dir.y);
     return mix(baseSky, cloudCol, clamp(d * 1.1, 0.0, 0.88) * fade);
   }
@@ -185,6 +210,8 @@ export function createSkyMaterial() {
       uTime: { value: 0 },
       uSunDir: { value: new THREE.Vector3(0.4, 0.65, -0.45).normalize() },
       uCoverage: { value: 0.52 },
+      uOvercast: { value: 0.0 },
+      uNight: { value: 0.0 },
       uQuality: { value: 1.0 },
     },
     vertexShader: /* glsl */ `
@@ -199,6 +226,8 @@ export function createSkyMaterial() {
       uniform float uTime;
       uniform vec3 uSunDir;
       uniform float uCoverage;
+      uniform float uOvercast;
+      uniform float uNight;
       uniform float uQuality;
       varying vec3 vWorldDir;
 
@@ -208,13 +237,28 @@ export function createSkyMaterial() {
         vec3 dir = normalize(vWorldDir);
         vec3 s = normalize(uSunDir);
         float sunElev = clamp(s.y, -0.05, 1.0);
-        float dusk = smoothstep(0.42, 0.04, sunElev);
+        float dusk = smoothstep(0.42, 0.04, sunElev) * (1.0 - uNight);
 
         // Below horizon mirror slightly darkened haze so skybox/IBL has no hard seam
         vec3 skyDir = dir.y < 0.0 ? normalize(vec3(dir.x, -dir.y * 0.25, dir.z)) : dir;
-        vec3 skyCol = computeAtmosphere(skyDir, s);
+        vec3 skyCol = computeAtmosphere(skyDir, s, uOvercast, uNight);
+
+        // Crisp twinkling stars peeking between clouds during Night mode
+        if (uNight > 0.02 && dir.y > 0.05) {
+          vec3 sp = floor(dir * 260.0);
+          float h = hash31(sp);
+          if (h > 0.9965) {
+            float twinkle = 0.65 + 0.35 * sin(uTime * 2.2 + h * 180.0);
+            float starFade = smoothstep(0.05, 0.28, dir.y) * (1.0 - uOvercast * 0.92) * uNight;
+            vec3 starTint = mix(vec3(0.85, 0.92, 1.0), vec3(1.0, 0.92, 0.82), fract(h * 73.1));
+            skyCol += starTint * twinkle * starFade * (1.1 + (h - 0.9965) * 420.0);
+          }
+        }
+
         if (dir.y < 0.0) {
           vec3 seaFloor = mix(vec3(0.05, 0.14, 0.22), vec3(0.08, 0.10, 0.16), dusk);
+          seaFloor = mix(seaFloor, vec3(0.11, 0.14, 0.16), uOvercast);
+          seaFloor = mix(seaFloor, vec3(0.01, 0.02, 0.04), uNight);
           skyCol = mix(skyCol * 0.72, seaFloor, smoothstep(0.0, -0.35, dir.y));
         }
 
@@ -224,6 +268,8 @@ export function createSkyMaterial() {
           vec2 cUv = dir.xz / (dir.y + 0.18);
           float ci = cirrusDensity(cUv, uTime) * smoothstep(0.015, 0.22, dir.y);
           vec3 ciCol = mix(vec3(0.96, 0.98, 1.0), vec3(1.0, 0.68, 0.44), dusk);
+          ciCol = mix(ciCol, vec3(0.45, 0.50, 0.54), uOvercast);
+          ciCol = mix(ciCol, vec3(0.10, 0.14, 0.22), uNight);
           skyCol = mix(skyCol, ciCol, ci * (0.45 + 0.55 * uCoverage));
 
           // Raymarch spherical volumetric cloud slab
@@ -254,6 +300,12 @@ export function createSkyMaterial() {
           vec3 sunCol = mix(vec3(1.22, 1.16, 1.06), vec3(1.58, 0.62, 0.24), dusk);
           vec3 ambientTop = mix(vec3(0.56, 0.74, 0.96), vec3(0.42, 0.33, 0.50), dusk);
           vec3 ambientBot = mix(vec3(0.21, 0.29, 0.44), vec3(0.14, 0.13, 0.26), dusk);
+          sunCol = mix(sunCol, vec3(0.52, 0.57, 0.62), uOvercast * 0.90);
+          ambientTop = mix(ambientTop, vec3(0.44, 0.48, 0.52), uOvercast * 0.88);
+          ambientBot = mix(ambientBot, vec3(0.17, 0.20, 0.24), uOvercast * 0.88);
+          sunCol = mix(sunCol, vec3(0.16, 0.23, 0.36), uNight);
+          ambientTop = mix(ambientTop, vec3(0.06, 0.09, 0.16), uNight);
+          ambientBot = mix(ambientBot, vec3(0.018, 0.026, 0.048), uNight);
 
           vec3 accLight = vec3(0.0);
           float transmittance = 1.0;
@@ -300,7 +352,7 @@ export function createSkyMaterial() {
           float cloudFade = smoothstep(0.015, 0.14, dir.y);
           float distFade = exp(-max(0.0, tMin - 3800.0) * 0.000085);
           float finalAlpha = (1.0 - transmittance) * cloudFade * distFade;
-          vec3 hazeCol = computeAtmosphere(normalize(vec3(dir.x, max(dir.y, 0.04), dir.z)), s);
+          vec3 hazeCol = computeAtmosphere(normalize(vec3(dir.x, max(dir.y, 0.04), dir.z)), s, uOvercast, uNight);
           vec3 cloudFinal = accLight / max(0.001, 1.0 - transmittance);
           cloudFinal = mix(hazeCol, cloudFinal, distFade);
 
@@ -329,6 +381,8 @@ export function createOceanMaterial(skyUniforms, shoreBounds) {
       uTime: { value: 0 },
       uSunDir: skyUniforms.uSunDir,
       uCoverage: skyUniforms.uCoverage,
+      uOvercast: skyUniforms.uOvercast,
+      uNight: skyUniforms.uNight,
       uWaveScale: { value: 1.0 },
       uShoreMap: { value: null },
       uHasShoreMap: { value: 0.0 },
@@ -376,6 +430,8 @@ export function createOceanMaterial(skyUniforms, shoreBounds) {
       uniform float uTime;
       uniform vec3 uSunDir;
       uniform float uCoverage;
+      uniform float uOvercast;
+      uniform float uNight;
       uniform float uWaveScale;
       uniform sampler2D uShoreMap;
       uniform float uHasShoreMap;
@@ -428,7 +484,7 @@ export function createOceanMaterial(skyUniforms, shoreBounds) {
         float dist = length(viewVec);
         vec3 V = viewVec / max(0.001, dist);
         vec3 L = normalize(uSunDir);
-        float dusk = smoothstep(0.46, 0.06, clamp(L.y, -0.05, 1.0));
+        float dusk = smoothstep(0.46, 0.06, clamp(L.y, -0.05, 1.0)) * (1.0 - uNight);
 
         vec3 N = oceanNormal(p, uTime, dist);
         vec3 R = reflect(-V, N);
@@ -454,6 +510,12 @@ export function createOceanMaterial(skyUniforms, shoreBounds) {
         vec3 deepCol = mix(vec3(0.006, 0.048, 0.095), vec3(0.006, 0.022, 0.048), dusk);
         vec3 midCol = mix(vec3(0.015, 0.145, 0.215), vec3(0.015, 0.062, 0.105), dusk);
         vec3 shallowCol = mix(vec3(0.048, 0.36, 0.37), vec3(0.07, 0.20, 0.22), dusk);
+        deepCol = mix(deepCol, vec3(0.022, 0.038, 0.048), uOvercast * 0.85);
+        midCol = mix(midCol, vec3(0.048, 0.075, 0.088), uOvercast * 0.85);
+        shallowCol = mix(shallowCol, vec3(0.095, 0.145, 0.155), uOvercast * 0.80);
+        deepCol = mix(deepCol, vec3(0.002, 0.008, 0.022), uNight);
+        midCol = mix(midCol, vec3(0.006, 0.020, 0.042), uNight);
+        shallowCol = mix(shallowCol, vec3(0.012, 0.042, 0.062), uNight);
 
         float shallowBand = smoothstep(0.08, 0.72, shoreWide);
         vec3 waterBody = mix(deepCol, midCol, 0.30 + 0.42 * vCrest);
@@ -462,11 +524,11 @@ export function createOceanMaterial(skyUniforms, shoreBounds) {
         // Subsurface scattering glow peeking through crests when backlit by the sun
         float sssFactor = pow(max(0.0, dot(V, -L + N * 0.45)), 3.2) * (0.28 + 0.72 * vCrest);
         vec3 sssCol = mix(vec3(0.04, 0.46, 0.42), vec3(0.32, 0.30, 0.18), dusk);
-        waterBody += sssCol * sssFactor * 0.52;
+        waterBody += sssCol * sssFactor * 0.52 * (1.0 - uOvercast * 0.75) * (1.0 - uNight * 0.85);
 
         // Reflect the real Rayleigh/Mie sky + drifting volumetric clouds
-        vec3 reflSky = computeAtmosphere(R, L);
-        reflSky = sampleFastClouds(R, L, uCoverage, uTime, reflSky);
+        vec3 reflSky = computeAtmosphere(R, L, uOvercast, uNight);
+        reflSky = sampleFastClouds(R, L, uCoverage, uTime, uOvercast, uNight, reflSky);
 
         // REAL-TIME PLANAR MIRROR REFLECTION of 3D geometry ABOVE the Black Sea (alpha-masked!)
         // Sky/open-water pixels have realRefl.a == 0 -> ZERO rectangular box, ZERO seam, ZERO cloud clip!
@@ -489,10 +551,11 @@ export function createOceanMaterial(skyUniforms, shoreBounds) {
         vec3 H = normalize(L + V);
         float ndh = max(dot(N, H), 0.0);
         vec3 sunCol = mix(vec3(1.0, 0.95, 0.86), vec3(1.25, 0.54, 0.22), dusk);
+        sunCol = mix(sunCol, vec3(0.55, 0.72, 1.0) * 0.42, uNight);
         float specBroad = pow(ndh, 58.0) * 0.18;
         float specSharp = pow(ndh, 480.0) * 2.6;
         float specSparkle = pow(ndh, 1300.0) * 5.2;
-        col += sunCol * (specBroad + specSharp + specSparkle) * (0.35 + 0.65 * clamp(L.y * 2.4, 0.0, 1.0));
+        col += sunCol * (specBroad + specSharp + specSparkle) * (0.35 + 0.65 * clamp(L.y * 2.4, 0.0, 1.0)) * (1.0 - uOvercast * 0.90);
 
         // Subtle, clean lacy foam strictly in the water right along real shorelines (never washing onto beaches!)
         if (uHasShoreMap > 0.5 && shoreTight > 0.12 && shoreTight < 0.78) {
@@ -503,6 +566,8 @@ export function createOceanMaterial(skyUniforms, shoreBounds) {
           float surfBand = smoothstep(0.76, 0.97, surfWave) * smoothstep(0.16, 0.44, shoreTight) * (1.0 - smoothstep(0.56, 0.74, shoreTight));
           float foamMask = clamp((contact * 0.48 + surfBand * 0.28) * (0.4 + 0.6 * foamFine), 0.0, 0.55);
           vec3 foamCol = mix(vec3(0.86, 0.93, 0.96), vec3(0.94, 0.78, 0.66), dusk * 0.58);
+          foamCol = mix(foamCol, vec3(0.62, 0.67, 0.70), uOvercast * 0.75);
+          foamCol = mix(foamCol, vec3(0.24, 0.31, 0.40), uNight * 0.85);
           col = mix(col, foamCol, foamMask);
         }
 
@@ -516,8 +581,8 @@ export function createOceanMaterial(skyUniforms, shoreBounds) {
 
         // Seamless aerial perspective melting the vast ocean into the exact horizon sky color
         vec3 hazeDir = normalize(vec3(vWorldPos.x - cameraPosition.x, 0.02, vWorldPos.z - cameraPosition.z));
-        vec3 horizonCol = computeAtmosphere(hazeDir, L);
-        float fogAmt = 1.0 - exp(-pow(dist * 0.00145, 1.7));
+        vec3 horizonCol = computeAtmosphere(hazeDir, L, uOvercast, uNight);
+        float fogAmt = 1.0 - exp(-pow(dist * mix(0.00145, 0.0042, uOvercast * 0.55), 1.7));
         col = mix(col, horizonCol, clamp(fogAmt, 0.0, 1.0));
 
         gl_FragColor = vec4(col, 1.0);

@@ -20,6 +20,7 @@ const ROUND_END_SEC = 6.5;
 const ORBIT_START_ANGLE = -2.14;
 const ORBIT_ANGULAR_SPEED = 0.095;
 const AMMO_INIT = { '30mm': 120, '105mm': 14 };
+const VALID_WEATHERS = ['day', 'sunset', 'cloudy', 'rain', 'fog', 'night'];
 
 const LOBBY_SPAWNS = [
   { x: -3.90, z: -19.62 }, { x: -4.06, z: -19.74 }, { x: -3.74, z: -19.74 },
@@ -38,6 +39,8 @@ const state = {
   hostId: null,
   gunnerId: null,
   lastGunnerId: null,
+  weather: 'day',
+  nextJoinSeq: 1,
   fuel: FUEL_MAX_SEC,
   fuelMax: FUEL_MAX_SEC,
   ammo: { ...AMMO_INIT },
@@ -46,6 +49,13 @@ const state = {
   orbitAngle: ORBIT_START_ANGLE,
   players: new Map(),
 };
+
+function pickOldestHost() {
+  const list = Array.from(state.players.values());
+  if (!list.length) return null;
+  list.sort((a, b) => (a.joinSeq || 0) - (b.joinSeq || 0));
+  return list[0].id;
+}
 
 app.get('/health', (_req, res) => {
   res.json({
@@ -71,18 +81,20 @@ app.get('/', (_req, res) => {
 });
 
 function broadcastState() {
+  const sortedPlayers = Array.from(state.players.values()).sort((a, b) => (a.joinSeq || 0) - (b.joinSeq || 0));
   io.emit('state', {
     phase: state.phase,
     timer: state.timer,
     hostId: state.hostId,
     gunnerId: state.gunnerId,
+    weather: state.weather,
     fuel: state.fuel,
     fuelMax: state.fuelMax,
     ammo: { ...state.ammo },
     winner: state.winner,
     roundNum: state.roundNum,
     orbitAngle: state.orbitAngle,
-    players: Array.from(state.players.values()),
+    players: sortedPlayers,
   });
 }
 
@@ -110,6 +122,7 @@ io.on('connection', (socket) => {
     const midRound = ['ROLE_REVEAL', 'HIDE_AND_TAKEOFF', 'ACTIVE_COMBAT'].includes(state.phase);
     state.players.set(socket.id, {
       id: socket.id,
+      joinSeq: state.nextJoinSeq++,
       nick: String(nick || 'Oyuncu').slice(0, 16),
       appearance: appearance || {},
       isBot: false,
@@ -119,7 +132,14 @@ io.on('connection', (socket) => {
       x: sp.x, y: 0.064, z: sp.z, rotY: 0, crouch: false, prone: false, speed: 0,
       kills: 0,
     });
-    if (!state.hostId || !state.players.has(state.hostId)) state.hostId = socket.id;
+    state.hostId = pickOldestHost();
+    broadcastState();
+  });
+
+  socket.on('setWeather', ({ weather } = {}) => {
+    if (socket.id !== state.hostId || state.phase !== 'LOBBY') return;
+    if (!VALID_WEATHERS.includes(weather)) return;
+    state.weather = weather;
     broadcastState();
   });
 
@@ -132,7 +152,7 @@ io.on('connection', (socket) => {
   });
 
   socket.on('startMatch', ({ preferredRole } = {}) => {
-    if (state.phase !== 'LOBBY' || state.players.size < 1) return;
+    if (socket.id !== state.hostId || state.phase !== 'LOBBY' || state.players.size < 1) return;
     state.roundNum++;
     state.winner = null;
     state.fuel = FUEL_MAX_SEC;
@@ -210,9 +230,7 @@ io.on('connection', (socket) => {
 
   socket.on('disconnect', () => {
     state.players.delete(socket.id);
-    if (state.hostId === socket.id) {
-      state.hostId = state.players.keys().next().value || null;
-    }
+    state.hostId = pickOldestHost();
     if (state.gunnerId === socket.id && state.phase !== 'LOBBY') {
       state.winner = 'survivors';
       state.phase = 'ROUND_END';
@@ -221,6 +239,7 @@ io.on('connection', (socket) => {
     if (state.players.size === 0) {
       state.phase = 'LOBBY';
       state.gunnerId = null;
+      state.weather = 'day';
     }
     broadcastState();
   });

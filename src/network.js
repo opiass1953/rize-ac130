@@ -23,6 +23,7 @@ export function createNetwork(callbacks) {
   let localTimer = 0;
   let localGunnerId = null;
   let localLastGunnerId = null;
+  let localWeather = 'day';
   let localFuel = MATCH.fuelDurationSec;
   let localAmmo = { '30mm': MATCH.weapons['30mm'].ammo, '105mm': MATCH.weapons['105mm'].ammo };
   let localWinner = null;
@@ -83,6 +84,7 @@ export function createNetwork(callbacks) {
       timer: localTimer,
       hostId: myId,
       gunnerId: localGunnerId,
+      weather: localWeather,
       fuel: localFuel,
       fuelMax: MATCH.fuelDurationSec,
       ammo: { ...localAmmo },
@@ -260,6 +262,21 @@ export function createNetwork(callbacks) {
 
   function setPreferredRole(r) {
     preferredRole = r;
+  }
+
+  function setWeather(weather) {
+    if (connected && mode === 'ws') {
+      wsSend({ type: 'setWeather', weather });
+      return;
+    }
+    if (connected && mode === 'socketio' && socket) {
+      socket.emit('setWeather', { weather });
+      return;
+    }
+    if (localPhase === 'LOBBY') {
+      localWeather = weather;
+      emitLocalState();
+    }
   }
 
   function startMatch() {
@@ -505,7 +522,9 @@ export function createNetwork(callbacks) {
     return {
       phase: localPhase,
       timer: localTimer,
+      hostId: myId,
       gunnerId: localGunnerId,
+      weather: localWeather,
       fuel: localFuel,
       fuelMax: MATCH.fuelDurationSec,
       ammo: { ...localAmmo },
@@ -520,6 +539,7 @@ export function createNetwork(callbacks) {
     connect,
     updateProfile,
     setPreferredRole,
+    setWeather,
     startMatch,
     sendPlayerPose,
     sendDoorToggle,

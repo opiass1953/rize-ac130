@@ -7,6 +7,7 @@ const ROUND_END_SEC = 6.5;
 const ORBIT_START_ANGLE = -2.14;
 const ORBIT_ANGULAR_SPEED = 0.095;
 const AMMO_INIT = { "30mm": 120, "105mm": 14 };
+const VALID_WEATHERS = ["day", "sunset", "cloudy", "rain", "fog", "night"];
 
 const LOBBY_SPAWNS = [
   { x: -3.90, z: -19.62 }, { x: -4.06, z: -19.74 },
@@ -35,6 +36,7 @@ function defaultState() {
     hostId: null,
     gunnerId: null,
     lastGunnerId: null,
+    weather: "day",
     fuel: FUEL_MAX_SEC,
     fuelMax: FUEL_MAX_SEC,
     ammo: { ...AMMO_INIT },
@@ -43,8 +45,16 @@ function defaultState() {
     orbitAngle: ORBIT_START_ANGLE,
     players: {},
     nextUid: 1,
+    nextJoinSeq: 1,
     lastTickMs: Date.now(),
   };
+}
+
+function pickOldestHost(s) {
+  const list = Object.values(s.players);
+  if (list.length === 0) return null;
+  list.sort((a, b) => (a.joinSeq || 0) - (b.joinSeq || 0));
+  return list[0].id;
 }
 
 export class GameRoom extends DurableObject {
@@ -63,13 +73,17 @@ export class GameRoom extends DurableObject {
       for (const id of Object.keys(this.state.players)) {
         if (!activeIds.has(id)) delete this.state.players[id];
       }
-      if (!this.state.hostId || !this.state.players[this.state.hostId]) {
-        this.state.hostId = Object.keys(this.state.players)[0] || null;
+      if (!VALID_WEATHERS.includes(this.state.weather)) this.state.weather = "day";
+      if (!Number.isFinite(this.state.nextJoinSeq)) this.state.nextJoinSeq = 1;
+      for (const p of Object.values(this.state.players)) {
+        if (!Number.isFinite(p.joinSeq)) p.joinSeq = this.state.nextJoinSeq++;
       }
+      this.state.hostId = pickOldestHost(this.state);
       if (Object.keys(this.state.players).length === 0) {
         this.state.phase = "LOBBY";
         this.state.timer = 0;
         this.state.gunnerId = null;
+        this.state.weather = "day";
         this.state.orbitAngle = ORBIT_START_ANGLE;
       }
     });
@@ -77,19 +91,21 @@ export class GameRoom extends DurableObject {
 
   snapshot() {
     const s = this.state;
+    const sortedPlayers = Object.values(s.players).sort((a, b) => (a.joinSeq || 0) - (b.joinSeq || 0));
     return {
       type: "state",
       phase: s.phase,
       timer: Math.round(s.timer * 100) / 100,
       hostId: s.hostId,
       gunnerId: s.gunnerId,
+      weather: VALID_WEATHERS.includes(s.weather) ? s.weather : "day",
       fuel: Math.round(s.fuel * 100) / 100,
       fuelMax: s.fuelMax,
       ammo: { ...s.ammo },
       winner: s.winner,
       roundNum: s.roundNum,
       orbitAngle: Math.round(s.orbitAngle * 10000) / 10000,
-      players: Object.values(s.players),
+      players: sortedPlayers,
     };
   }
 
@@ -191,6 +207,7 @@ export class GameRoom extends DurableObject {
       const midRound = s.phase === "ROLE_REVEAL" || s.phase === "HIDE_AND_TAKEOFF" || s.phase === "ACTIVE_COMBAT";
       s.players[cid] = {
         id: cid,
+        joinSeq: s.nextJoinSeq++,
         nick: String(data.nick || `Oyuncu${idx + 1}`).slice(0, 16),
         appearance: typeof data.appearance === "object" && data.appearance ? data.appearance : {},
         isBot: false,
@@ -201,7 +218,13 @@ export class GameRoom extends DurableObject {
         rotY: 0, crouch: false, prone: false, speed: 0,
         kills: 0,
       };
-      if (!s.hostId || !s.players[s.hostId]) s.hostId = cid;
+      s.hostId = pickOldestHost(s);
+      await this.persist();
+      this.broadcastState();
+    } else if (ev === "setWeather") {
+      if (cid !== s.hostId || s.phase !== "LOBBY") return;
+      if (!VALID_WEATHERS.includes(data.weather)) return;
+      s.weather = data.weather;
       await this.persist();
       this.broadcastState();
     } else if (ev === "profile") {
@@ -213,7 +236,7 @@ export class GameRoom extends DurableObject {
       this.broadcastState();
     } else if (ev === "startMatch") {
       const ids = Object.keys(s.players);
-      if (s.phase !== "LOBBY" || ids.length === 0) return;
+      if (cid !== s.hostId || s.phase !== "LOBBY" || ids.length === 0) return;
       s.roundNum++;
       s.winner = null;
       s.fuel = FUEL_MAX_SEC;
@@ -304,9 +327,7 @@ export class GameRoom extends DurableObject {
     const cid = tags && tags[0];
     if (!cid) return;
     delete this.state.players[cid];
-    if (this.state.hostId === cid) {
-      this.state.hostId = Object.keys(this.state.players)[0] || null;
-    }
+    this.state.hostId = pickOldestHost(this.state);
     if (this.state.gunnerId === cid && this.state.phase !== "LOBBY") {
       this.state.winner = "survivors";
       this.state.phase = "ROUND_END";
@@ -316,6 +337,7 @@ export class GameRoom extends DurableObject {
       this.state.phase = "LOBBY";
       this.state.timer = 0;
       this.state.gunnerId = null;
+      this.state.weather = "day";
       this.state.orbitAngle = ORBIT_START_ANGLE;
       await this.ctx.storage.deleteAlarm();
     }

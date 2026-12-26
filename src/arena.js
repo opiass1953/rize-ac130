@@ -40,10 +40,23 @@ export function createArena(scene, physics) {
   const floorCache = new Map();
   let nextId = 1;
 
+  const interiorLights = [];
   function addInteriorLight(x, y, z, color = '#ffdfb0', intensity = 0.85, dist = 0.78) {
     const l = new THREE.PointLight(color, intensity, dist, 2);
     l.position.set(x, y, z);
+    l.userData._baseIntensity = intensity;
+    l.userData._baseDist = dist;
     root.add(l);
+    interiorLights.push(l);
+  }
+
+  function setNightBoost(boost = 0) {
+    for (const l of interiorLights) {
+      const mul = 1.0 + boost * 1.95;
+      const dMul = 1.0 + boost * 0.55;
+      l.intensity = l.userData._baseIntensity * mul;
+      l.distance = l.userData._baseDist * dMul;
+    }
   }
 
   const mq = ARENA.mosque;
@@ -1048,6 +1061,7 @@ export function createArena(scene, physics) {
     root, hideSpots, setActiveArea, hideReplacedStaticBuildings, getFloorY,
     updateRoofCutaway, resolveCollision, hasOverheadCover, getBuildingAt,
     getNearestDoorPrompt, toggleNearestDoor, openNearestDoor, setDoorState,
+    setNightBoost,
     getBuildingStates, isInsideBuilding, applyBlast, destroyByIds, resetArena, update,
   };
 }

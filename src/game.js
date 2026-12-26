@@ -6,15 +6,15 @@ import { RenderPass } from 'three/addons/postprocessing/RenderPass.js';
 import { UnrealBloomPass } from 'three/addons/postprocessing/UnrealBloomPass.js';
 import { ShaderPass } from 'three/addons/postprocessing/ShaderPass.js';
 import { OutputPass } from 'three/addons/postprocessing/OutputPass.js';
-import { createSkyMaterial, createOceanMaterial, buildShoreMaskTexture } from '../shaders.js?v=9';
+import { createSkyMaterial, createOceanMaterial, buildShoreMaskTexture } from '../shaders.js?v=10';
 import { FLIRPostShader, createThermalManager } from './thermal.js?v=12';
 import { LOBBY, ARENA, PLAYER, MATCH, CHARACTER_OPTIONS } from './config.js';
 import { createCharacterMesh } from './character.js?v=3';
 import { createPhysicsFX } from './physics.js?v=11';
 import { createAC130 } from './ac130.js?v=8';
-import { createArena } from './arena.js?v=18';
-import { createNetwork } from './network.js?v=4';
-import { sfx } from './audio.js?v=6';
+import { createArena } from './arena.js?v=19';
+import { createNetwork } from './network.js?v=5';
+import { sfx } from './audio.js?v=7';
 
 // ===== DOM REFS =====
 const container = document.getElementById('canvas-container');
@@ -47,7 +47,7 @@ const lobbyCountEl = document.getElementById('lobby-count');
 const lobbyConnBadge = document.getElementById('lobby-conn-badge');
 const startMatchBtn = document.getElementById('start-match-btn');
 const editCharBtn = document.getElementById('edit-char-btn');
-const moodBtn = document.getElementById('mood-btn');
+const weatherSelect = document.getElementById('weather-select');
 const copyInviteBtn = document.getElementById('copy-invite-btn');
 const rolePrefSelect = document.getElementById('role-pref');
 
@@ -276,7 +276,7 @@ const raycaster = new THREE.Raycaster();
 const centerNDC = new THREE.Vector2(0, 0);
 
 let gameState = {
-  phase: 'LOBBY', timer: 0, gunnerId: null,
+  phase: 'LOBBY', timer: 0, hostId: 'local_player', gunnerId: null, weather: 'day',
   fuel: MATCH.fuelDurationSec, fuelMax: MATCH.fuelDurationSec,
   ammo: { '30mm': MATCH.weapons['30mm'].ammo, '105mm': MATCH.weapons['105mm'].ammo },
   winner: null, roundNum: 0, players: [], myId: 'local_player', online: false,
@@ -338,9 +338,115 @@ let hitmarkerKill = false;
 let stepAccum = 0;
 let reticleRecoil = 0;
 let flirFlash = 0;
-let isSunset = false;
+let currentWeather = 'day';
 let lastSentPose = { x: 999, y: 999, z: 999, rotY: 999, crouch: false, prone: false, speed: 0 };
 const ndcMouse = new THREE.Vector2(0, 0);
+
+// Weather & Time-of-Day presets (synced authoritatively by lobby host!)
+const WEATHER_PRESETS = {
+  day: {
+    sunDir: [0.45, 0.56, -0.52], sunColor: '#ffefd0', sunIntensity: 2.45,
+    hemiSky: '#bfd9f5', hemiGround: '#2d3b27', hemiIntensity: 0.58,
+    fogColor: '#b6d0e5', fogDensity: 0.00105, bgColor: '#9ec4e5',
+    exposure: 0.96, coverage: 0.52, overcast: 0.0, night: 0.0,
+    waveScale: 1.0, rainLevel: 0.0, nightBoost: 0.0, envIntensity: 0.85, bloomStrength: 0.14,
+  },
+  sunset: {
+    sunDir: [0.76, 0.14, -0.63], sunColor: '#ffb375', sunIntensity: 2.05,
+    hemiSky: '#f5b48e', hemiGround: '#2b211c', hemiIntensity: 0.48,
+    fogColor: '#cfa08b', fogDensity: 0.00118, bgColor: '#c29182',
+    exposure: 1.05, coverage: 0.58, overcast: 0.08, night: 0.0,
+    waveScale: 0.95, rainLevel: 0.0, nightBoost: 0.35, envIntensity: 0.72, bloomStrength: 0.20,
+  },
+  cloudy: {
+    sunDir: [0.32, 0.62, -0.45], sunColor: '#d0dae4', sunIntensity: 0.95,
+    hemiSky: '#98a6b5', hemiGround: '#283029', hemiIntensity: 0.68,
+    fogColor: '#8d9aa6', fogDensity: 0.00185, bgColor: '#7b8894',
+    exposure: 0.98, coverage: 0.90, overcast: 0.82, night: 0.0,
+    waveScale: 1.05, rainLevel: 0.0, nightBoost: 0.35, envIntensity: 0.52, bloomStrength: 0.10,
+  },
+  rain: {
+    sunDir: [0.25, 0.50, -0.40], sunColor: '#9cb0c4', sunIntensity: 0.55,
+    hemiSky: '#68798a', hemiGround: '#1b2220', hemiIntensity: 0.56,
+    fogColor: '#60707e', fogDensity: 0.0036, bgColor: '#50606e',
+    exposure: 0.95, coverage: 0.98, overcast: 0.96, night: 0.0,
+    waveScale: 1.38, rainLevel: 1.0, nightBoost: 0.75, envIntensity: 0.38, bloomStrength: 0.12,
+  },
+  fog: {
+    sunDir: [0.35, 0.48, -0.50], sunColor: '#dce3e8', sunIntensity: 0.70,
+    hemiSky: '#bfc8cf', hemiGround: '#3d4540', hemiIntensity: 0.78,
+    fogColor: '#adb7be', fogDensity: 0.0125, bgColor: '#9ea9b0',
+    exposure: 0.98, coverage: 0.85, overcast: 0.76, night: 0.0,
+    waveScale: 0.68, rainLevel: 0.0, nightBoost: 0.50, envIntensity: 0.45, bloomStrength: 0.10,
+  },
+  night: {
+    sunDir: [-0.42, 0.38, -0.62], sunColor: '#8fb4f0', sunIntensity: 0.42,
+    hemiSky: '#1b2c4e', hemiGround: '#0a0f18', hemiIntensity: 0.32,
+    fogColor: '#0c1526', fogDensity: 0.0024, bgColor: '#060c18',
+    exposure: 1.08, coverage: 0.36, overcast: 0.0, night: 1.0,
+    waveScale: 0.85, rainLevel: 0.0, nightBoost: 1.0, envIntensity: 0.18, bloomStrength: 0.28,
+  },
+};
+
+// Lightweight 3D falling rain streaks (wraps smoothly around camera, zero GC per frame!)
+const RAIN_COUNT = 680;
+const RAIN_SPAN_XZ = 3.2;
+const RAIN_SPAN_Y = 2.0;
+const rainPositions = new Float32Array(RAIN_COUNT * 6);
+const rainDrops = new Float32Array(RAIN_COUNT * 4); // x, y, z, speed
+for (let i = 0; i < RAIN_COUNT; i++) {
+  rainDrops[i * 4 + 0] = (Math.random() - 0.5) * RAIN_SPAN_XZ;
+  rainDrops[i * 4 + 1] = Math.random() * RAIN_SPAN_Y;
+  rainDrops[i * 4 + 2] = (Math.random() - 0.5) * RAIN_SPAN_XZ;
+  rainDrops[i * 4 + 3] = 3.6 + Math.random() * 2.2;
+}
+const rainGeo = new THREE.BufferGeometry();
+rainGeo.setAttribute('position', new THREE.BufferAttribute(rainPositions, 3));
+const rainMat = new THREE.LineBasicMaterial({
+  color: '#cbdbe8', transparent: true, opacity: 0.38, depthWrite: false, fog: true,
+});
+const rainLines = new THREE.LineSegments(rainGeo, rainMat);
+rainLines.frustumCulled = false;
+rainLines.visible = false;
+rainLines.userData._thermalSkip = true;
+scene.add(rainLines);
+
+function updateRain(dt, active) {
+  const show = active && !thermalMgr.isActive();
+  rainLines.visible = show;
+  if (!show) return;
+  const cx = camera.position.x, cy = camera.position.y, cz = camera.position.z;
+  const halfXZ = RAIN_SPAN_XZ * 0.5;
+  const posAttr = rainGeo.attributes.position;
+  const arr = posAttr.array;
+  const streakLen = 0.085;
+  const windX = 0.014;
+  for (let i = 0; i < RAIN_COUNT; i++) {
+    let rx = rainDrops[i * 4 + 0];
+    let ry = rainDrops[i * 4 + 1];
+    let rz = rainDrops[i * 4 + 2];
+    const spd = rainDrops[i * 4 + 3];
+    ry -= spd * dt;
+    rx += spd * dt * 0.14;
+    if (ry < cy - 0.55 || ry > cy + RAIN_SPAN_Y) {
+      ry = cy + RAIN_SPAN_Y * (0.55 + Math.random() * 0.45);
+      rx = cx + (Math.random() - 0.5) * RAIN_SPAN_XZ;
+      rz = cz + (Math.random() - 0.5) * RAIN_SPAN_XZ;
+    } else {
+      if (rx < cx - halfXZ) rx += RAIN_SPAN_XZ;
+      else if (rx > cx + halfXZ) rx -= RAIN_SPAN_XZ;
+      if (rz < cz - halfXZ) rz += RAIN_SPAN_XZ;
+      else if (rz > cz + halfXZ) rz -= RAIN_SPAN_XZ;
+    }
+    rainDrops[i * 4 + 0] = rx;
+    rainDrops[i * 4 + 1] = ry;
+    rainDrops[i * 4 + 2] = rz;
+    const j = i * 6;
+    arr[j] = rx; arr[j + 1] = ry; arr[j + 2] = rz;
+    arr[j + 3] = rx - windX; arr[j + 4] = ry + streakLen; arr[j + 5] = rz;
+  }
+  posAttr.needsUpdate = true;
+}
 
 function applyMyPreview() {
   const me = playerMeshes.get(gameState.myId);
@@ -427,6 +533,9 @@ const net = createNetwork({
     }
 
     if (phaseChanged) handlePhaseTransition(st.phase);
+    if (st.weather && WEATHER_PRESETS[st.weather] && st.weather !== currentWeather) {
+      applyWeather(st.weather);
+    }
     renderLobbyList();
     updateHUD();
   },
@@ -547,9 +656,11 @@ function setThermalVisuals(mode) {
   thermalMgr.setEnabled(isThermal);
   if (physics.setThermalMode) physics.setThermalMode(isThermal);
   // Subtle cool-gray atmospheric haze keeps distant hills layered like real TADS FLIR!
-  scene.fog.density = isThermal ? 0.00045 : 0.00105;
-  scene.fog.color.set(isThermal ? '#565d63' : (isSunset ? '#cfa08b' : '#b6d0e5'));
-  scene.background.set(isThermal ? '#444a50' : (isSunset ? '#c29182' : '#9ec4e5'));
+  const wp = WEATHER_PRESETS[currentWeather] || WEATHER_PRESETS.day;
+  scene.fog.density = isThermal ? 0.00045 : wp.fogDensity;
+  scene.fog.color.set(isThermal ? '#565d63' : wp.fogColor);
+  scene.background.set(isThermal ? '#444a50' : wp.bgColor);
+  if (isThermal) rainLines.visible = false;
   flirPass.uniforms.uEnabled.value = isThermal ? 1.0 : 0.0;
   flirPass.uniforms.uInvert.value = 0.0; // Single crisp White-Hot FLIR only!
 
@@ -672,6 +783,7 @@ function formatMMSS(sec) {
 
 function renderLobbyList() {
   if (lobbyCountEl) lobbyCountEl.textContent = `${gameState.players.length}`;
+  const iAmHost = !gameState.online || !gameState.hostId || gameState.hostId === gameState.myId;
   // In real multiplayer, role selection is strictly up to the game (fair random rotation)!
   if (rolePrefSelect) {
     const isMulti = Boolean(gameState.online);
@@ -681,44 +793,60 @@ function renderLobbyList() {
       net.setPreferredRole('auto');
     }
   }
-  lobbyPlayersList.innerHTML = gameState.players.map((p) => `
+  if (weatherSelect) {
+    weatherSelect.value = currentWeather;
+    weatherSelect.disabled = !iAmHost;
+    weatherSelect.title = iAmHost
+      ? 'Hava ve zaman durumunu seç'
+      : 'Hava durumunu sadece lobi lideri değiştirebilir';
+  }
+  if (startMatchBtn) {
+    startMatchBtn.disabled = !iAmHost;
+    startMatchBtn.textContent = iAmHost ? 'MAÇI BAŞLAT' : 'Lider Bekleniyor...';
+    startMatchBtn.title = iAmHost ? '' : 'Oyunu sadece lobi lideri başlatabilir';
+  }
+  lobbyPlayersList.innerHTML = gameState.players.map((p) => {
+    const isHost = p.id === gameState.hostId;
+    return `
     <div class="lp-item">
       <span class="lp-dot" style="background:${p.appearance?.jacket || '#3fb88d'}"></span>
-      <span>${p.id === gameState.hostId ? '👑 ' : ''}${p.nick}${p.id === gameState.myId ? ' (Sen)' : ''}</span>
-      ${p.isBot ? '<span class="lp-bot">BOT</span>' : ''}
+      <span>${isHost ? '👑 ' : ''}${p.nick}${p.id === gameState.myId ? ' (Sen)' : ''}</span>
+      ${isHost ? '<span class="lp-host">LİDER</span>' : (p.isBot ? '<span class="lp-bot">BOT</span>' : '')}
     </div>
-  `).join('');
+  `;
+  }).join('');
 }
 
-function applyTimeOfDay(sunset) {
-  isSunset = sunset;
-  if (moodBtn) moodBtn.textContent = sunset ? 'Gün Batımı' : 'Öğle';
-  if (sunset) {
-    sunDir.set(0.76, 0.14, -0.63).normalize();
-    sunLight.color.set('#ffb375');
-    sunLight.intensity = 2.05;
-    hemiLight.color.set('#f5b48e');
-    hemiLight.groundColor.set('#2b211c');
-    hemiLight.intensity = 0.48;
-    if (!thermalMgr.isActive()) {
-      scene.fog.color.set('#cfa08b');
-      scene.background.set('#c29182');
-    }
-    renderer.toneMappingExposure = 1.05;
-  } else {
-    sunDir.set(0.45, 0.56, -0.52).normalize();
-    sunLight.color.set('#ffefd0');
-    sunLight.intensity = 2.45;
-    hemiLight.color.set('#bfd9f5');
-    hemiLight.groundColor.set('#2d3b27');
-    hemiLight.intensity = 0.58;
-    if (!thermalMgr.isActive()) {
-      scene.fog.color.set('#b6d0e5');
-      scene.background.set('#9ec4e5');
-    }
-    renderer.toneMappingExposure = 0.96;
+function applyWeather(key) {
+  const safeKey = WEATHER_PRESETS[key] ? key : 'day';
+  currentWeather = safeKey;
+  const wp = WEATHER_PRESETS[safeKey];
+  if (weatherSelect && weatherSelect.value !== safeKey) weatherSelect.value = safeKey;
+
+  sunDir.set(wp.sunDir[0], wp.sunDir[1], wp.sunDir[2]).normalize();
+  sunLight.color.set(wp.sunColor);
+  sunLight.intensity = wp.sunIntensity;
+  hemiLight.color.set(wp.hemiSky);
+  hemiLight.groundColor.set(wp.hemiGround);
+  hemiLight.intensity = wp.hemiIntensity;
+  scene.environmentIntensity = wp.envIntensity;
+  bloomPass.strength = wp.bloomStrength;
+  renderer.toneMappingExposure = wp.exposure;
+
+  if (!thermalMgr.isActive()) {
+    scene.fog.color.set(wp.fogColor);
+    scene.fog.density = wp.fogDensity;
+    scene.background.set(wp.bgColor);
   }
+
   skyMat.uniforms.uSunDir.value.copy(sunDir);
+  skyMat.uniforms.uCoverage.value = wp.coverage;
+  skyMat.uniforms.uOvercast.value = wp.overcast;
+  skyMat.uniforms.uNight.value = wp.night;
+  oceanMat.uniforms.uWaveScale.value = wp.waveScale;
+
+  if (arena.setNightBoost) arena.setNightBoost(wp.nightBoost);
+  if (safeKey !== 'rain') rainLines.visible = false;
 }
 
 function updateHUD() {
@@ -854,10 +982,14 @@ enterLobbyBtn.addEventListener('click', () => {
   lobbyHud.classList.remove('hidden');
 });
 editCharBtn.addEventListener('click', () => { sfx.playClick(); inEntryScreen = true; lobbyHud.classList.add('hidden'); entryModal.classList.remove('hidden'); });
-if (moodBtn) {
-  moodBtn.addEventListener('click', () => {
+if (weatherSelect) {
+  weatherSelect.addEventListener('change', () => {
+    const iAmHost = !gameState.online || !gameState.hostId || gameState.hostId === gameState.myId;
+    if (!iAmHost) { weatherSelect.value = currentWeather; return; }
     sfx.unlock(); sfx.playClick();
-    applyTimeOfDay(!isSunset);
+    const w = weatherSelect.value;
+    applyWeather(w);
+    net.setWeather(w);
   });
 }
 if (copyInviteBtn) {
@@ -874,7 +1006,13 @@ if (copyInviteBtn) {
   });
 }
 rolePrefSelect.addEventListener('change', () => net.setPreferredRole(rolePrefSelect.value));
-startMatchBtn.addEventListener('click', () => { sfx.unlock(); sfx.playClick(); net.setPreferredRole(gameState.online ? 'auto' : rolePrefSelect.value); net.startMatch(); });
+startMatchBtn.addEventListener('click', () => {
+  const iAmHost = !gameState.online || !gameState.hostId || gameState.hostId === gameState.myId;
+  if (!iAmHost) return;
+  sfx.unlock(); sfx.playClick();
+  net.setPreferredRole(gameState.online ? 'auto' : rolePrefSelect.value);
+  net.startMatch();
+});
 muteBtn.addEventListener('click', () => { sfx.unlock(); const n = !sfx.muted; sfx.setMuted(n); muteBtn.textContent = n ? '🔇' : '🔊'; });
 
 // ===== INPUT =====
@@ -1020,6 +1158,9 @@ function animate() {
   oceanMat.uniforms.uTime.value += dt;
   flirPass.uniforms.uTime.value += dt;
   orbitPreviewTime += dt;
+  const wpNow = WEATHER_PRESETS[currentWeather] || WEATHER_PRESETS.day;
+  updateRain(dt, wpNow.rainLevel > 0.01 && !(isGunnerNow && phase === 'ACTIVE_COMBAT' && thermalMgr.isActive()));
+  sfx.setRainLevel(wpNow.rainLevel * (isGunnerNow && phase === 'ACTIVE_COMBAT' ? 0.12 : 1.0), !isGunnerNow && arena.hasOverheadCover(myPos));
 
   net.stepLocal(dt, arena, ac130);
   physics.update(dt);
@@ -1393,8 +1534,10 @@ function animate() {
 
     // Render ONLY 3D geometry above WATER_Y with alpha=0 transparent sky!
     // Guarantees ZERO dark-blue rectangular border box AND 3x faster reflection pass!
+    const prevRainVis = rainLines.visible;
     oceanMesh.visible = false;
     skyMesh.visible = false;
+    rainLines.visible = false;
     scene.background = null;
     renderer.shadowMap.enabled = false;
     renderer.clippingPlanes = [reflClipPlane];
@@ -1409,6 +1552,7 @@ function animate() {
     renderer.shadowMap.enabled = prevShadow;
     scene.background = prevBg;
     skyMesh.visible = prevSkyVis;
+    rainLines.visible = prevRainVis;
     oceanMesh.visible = true;
   }
 

@@ -12,7 +12,7 @@ import { LOBBY, ARENA, PLAYER, MATCH, CHARACTER_OPTIONS } from './config.js';
 import { createCharacterMesh } from './character.js?v=3';
 import { createPhysicsFX } from './physics.js?v=11';
 import { createAC130 } from './ac130.js?v=8';
-import { createArena } from './arena.js?v=19';
+import { createArena } from './arena.js?v=20';
 import { createNetwork } from './network.js?v=5';
 import { sfx } from './audio.js?v=7';
 
@@ -359,37 +359,37 @@ const WEATHER_PRESETS = {
     waveScale: 0.95, rainLevel: 0.0, nightBoost: 0.35, envIntensity: 0.72, bloomStrength: 0.20,
   },
   cloudy: {
-    sunDir: [0.32, 0.62, -0.45], sunColor: '#d0dae4', sunIntensity: 0.95,
-    hemiSky: '#98a6b5', hemiGround: '#283029', hemiIntensity: 0.68,
-    fogColor: '#8d9aa6', fogDensity: 0.00185, bgColor: '#7b8894',
-    exposure: 0.98, coverage: 0.90, overcast: 0.82, night: 0.0,
-    waveScale: 1.05, rainLevel: 0.0, nightBoost: 0.35, envIntensity: 0.52, bloomStrength: 0.10,
+    sunDir: [0.32, 0.62, -0.45], sunColor: '#d0dae4', sunIntensity: 0.92,
+    hemiSky: '#98a6b5', hemiGround: '#283029', hemiIntensity: 0.65,
+    fogColor: '#98a5b1', fogDensity: 0.014, bgColor: '#7b8894',
+    exposure: 0.96, coverage: 0.90, overcast: 0.82, night: 0.0,
+    waveScale: 1.05, rainLevel: 0.0, nightBoost: 0.20, envIntensity: 0.50, bloomStrength: 0.10,
   },
   rain: {
-    sunDir: [0.25, 0.50, -0.40], sunColor: '#9cb0c4', sunIntensity: 0.55,
-    hemiSky: '#68798a', hemiGround: '#1b2220', hemiIntensity: 0.56,
-    fogColor: '#60707e', fogDensity: 0.0036, bgColor: '#50606e',
-    exposure: 0.95, coverage: 0.98, overcast: 0.96, night: 0.0,
-    waveScale: 1.38, rainLevel: 1.0, nightBoost: 0.75, envIntensity: 0.38, bloomStrength: 0.12,
+    sunDir: [0.25, 0.50, -0.40], sunColor: '#9cb0c4', sunIntensity: 0.50,
+    hemiSky: '#68798a', hemiGround: '#1b2220', hemiIntensity: 0.52,
+    fogColor: '#667685', fogDensity: 0.048, bgColor: '#50606e',
+    exposure: 0.94, coverage: 0.98, overcast: 0.96, night: 0.0,
+    waveScale: 1.38, rainLevel: 1.0, nightBoost: 0.55, envIntensity: 0.36, bloomStrength: 0.12,
   },
   fog: {
-    sunDir: [0.35, 0.48, -0.50], sunColor: '#dce3e8', sunIntensity: 0.70,
-    hemiSky: '#bfc8cf', hemiGround: '#3d4540', hemiIntensity: 0.78,
-    fogColor: '#adb7be', fogDensity: 0.0125, bgColor: '#9ea9b0',
-    exposure: 0.98, coverage: 0.85, overcast: 0.76, night: 0.0,
-    waveScale: 0.68, rainLevel: 0.0, nightBoost: 0.50, envIntensity: 0.45, bloomStrength: 0.10,
+    sunDir: [0.35, 0.48, -0.50], sunColor: '#dce3e8', sunIntensity: 0.62,
+    hemiSky: '#bfc8cf', hemiGround: '#3d4540', hemiIntensity: 0.72,
+    fogColor: '#bac3c9', fogDensity: 0.145, bgColor: '#aeb7be',
+    exposure: 0.95, coverage: 0.88, overcast: 0.80, night: 0.0,
+    waveScale: 0.68, rainLevel: 0.0, nightBoost: 0.35, envIntensity: 0.42, bloomStrength: 0.10,
   },
   night: {
-    sunDir: [-0.42, 0.38, -0.62], sunColor: '#8fb4f0', sunIntensity: 0.42,
-    hemiSky: '#1b2c4e', hemiGround: '#0a0f18', hemiIntensity: 0.32,
-    fogColor: '#0c1526', fogDensity: 0.0024, bgColor: '#060c18',
-    exposure: 1.08, coverage: 0.36, overcast: 0.0, night: 1.0,
-    waveScale: 0.85, rainLevel: 0.0, nightBoost: 1.0, envIntensity: 0.18, bloomStrength: 0.28,
+    sunDir: [-0.42, 0.38, -0.62], sunColor: '#8fb4f0', sunIntensity: 0.28,
+    hemiSky: '#1b2c4e', hemiGround: '#0a0f18', hemiIntensity: 0.22,
+    fogColor: '#0b1322', fogDensity: 0.028, bgColor: '#060c18',
+    exposure: 0.92, coverage: 0.36, overcast: 0.0, night: 1.0,
+    waveScale: 0.85, rainLevel: 0.0, nightBoost: 0.95, envIntensity: 0.16, bloomStrength: 0.20,
   },
 };
 
 // Lightweight 3D falling rain streaks (wraps smoothly around camera, zero GC per frame!)
-const RAIN_COUNT = 680;
+const RAIN_COUNT = 960;
 const RAIN_SPAN_XZ = 3.2;
 const RAIN_SPAN_Y = 2.0;
 const rainPositions = new Float32Array(RAIN_COUNT * 6);
@@ -403,7 +403,7 @@ for (let i = 0; i < RAIN_COUNT; i++) {
 const rainGeo = new THREE.BufferGeometry();
 rainGeo.setAttribute('position', new THREE.BufferAttribute(rainPositions, 3));
 const rainMat = new THREE.LineBasicMaterial({
-  color: '#cbdbe8', transparent: true, opacity: 0.38, depthWrite: false, fog: true,
+  color: '#dcebf7', transparent: true, opacity: 0.52, depthWrite: false, fog: true,
 });
 const rainLines = new THREE.LineSegments(rainGeo, rainMat);
 rainLines.frustumCulled = false;

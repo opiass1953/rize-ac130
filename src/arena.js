@@ -41,19 +41,20 @@ export function createArena(scene, physics) {
   let nextId = 1;
 
   const interiorLights = [];
-  function addInteriorLight(x, y, z, color = '#ffdfb0', intensity = 0.85, dist = 0.78) {
+  function addInteriorLight(x, y, z, color = '#ffdfb0', intensity = 0.85, dist = 0.78, nightMul = 1.95) {
     const l = new THREE.PointLight(color, intensity, dist, 2);
     l.position.set(x, y, z);
     l.userData._baseIntensity = intensity;
     l.userData._baseDist = dist;
+    l.userData._nightMul = nightMul;
     root.add(l);
     interiorLights.push(l);
   }
 
   function setNightBoost(boost = 0) {
     for (const l of interiorLights) {
-      const mul = 1.0 + boost * 1.95;
-      const dMul = 1.0 + boost * 0.55;
+      const mul = 1.0 + boost * (l.userData._nightMul ?? 1.95);
+      const dMul = 1.0 + boost * 0.45;
       l.intensity = l.userData._baseIntensity * mul;
       l.distance = l.userData._baseDist * dMul;
     }
@@ -83,11 +84,11 @@ export function createArena(scene, physics) {
     addInteriorLight(-3.26, 0.30, -13.60, '#ffd580', 0.9, 0.70);
   }
 
-  // Lobby terrace warm lamp glows
-  addInteriorLight(-4.38, LOBBY.floorY + 0.16, -20.14, '#ffe1a8', 0.75, 0.95);
-  addInteriorLight(-3.42, LOBBY.floorY + 0.16, -20.14, '#ffe1a8', 0.75, 0.95);
-  addInteriorLight(-4.38, LOBBY.floorY + 0.16, -19.42, '#ffe1a8', 0.75, 0.95);
-  addInteriorLight(-3.42, LOBBY.floorY + 0.16, -19.42, '#ffe1a8', 0.75, 0.95);
+  // Lobby terrace warm lamp glows (kept gentle so cream pavers never blow out at night/fog!)
+  addInteriorLight(-4.38, LOBBY.floorY + 0.16, -20.14, '#ffe1a8', 0.22, 0.85, 0.25);
+  addInteriorLight(-3.42, LOBBY.floorY + 0.16, -20.14, '#ffe1a8', 0.22, 0.85, 0.25);
+  addInteriorLight(-4.38, LOBBY.floorY + 0.16, -19.42, '#ffe1a8', 0.22, 0.85, 0.25);
+  addInteriorLight(-3.42, LOBBY.floorY + 0.16, -19.42, '#ffe1a8', 0.22, 0.85, 0.25);
 
   staticColliders.push({ type: 'circle', x: ARENA.clockTower.x, z: ARENA.clockTower.z, r: ARENA.clockTower.radius, buildingId: 'clock' });
 

@@ -220,16 +220,9 @@ export class GameRoom extends DurableObject {
       s.ammo = { ...AMMO_INIT };
       s.orbitAngle = ORBIT_START_ANGLE;
 
-      const pref = data.preferredRole || "auto";
-      if (pref === "gunner" && s.players[cid]) {
-        s.gunnerId = cid;
-      } else if (pref === "survivor" && ids.length > 1) {
-        const pool = ids.filter((id) => id !== cid);
-        s.gunnerId = pool[Math.floor(Math.random() * pool.length)];
-      } else {
-        const pool = ids.length > 1 && s.lastGunnerId ? ids.filter((id) => id !== s.lastGunnerId) : ids;
-        s.gunnerId = pool[Math.floor(Math.random() * pool.length)];
-      }
+      // Multiplayer role selection is strictly authoritative random rotation (ignores client preference!)
+      const pool = ids.length > 1 && s.lastGunnerId ? ids.filter((id) => id !== s.lastGunnerId) : ids;
+      s.gunnerId = pool[Math.floor(Math.random() * pool.length)];
       s.lastGunnerId = s.gunnerId;
 
       ids.forEach((id, i) => {

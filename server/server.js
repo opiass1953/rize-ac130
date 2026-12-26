@@ -138,19 +138,12 @@ io.on('connection', (socket) => {
     state.fuel = FUEL_MAX_SEC;
     state.ammo = { ...AMMO_INIT };
 
+    // Multiplayer role selection is strictly authoritative random rotation (ignores client preference!)
     const ids = Array.from(state.players.keys());
-    let pool = ids.slice();
-    if (preferredRole === 'gunner' && state.players.has(socket.id)) {
-      state.gunnerId = socket.id;
-    } else if (preferredRole === 'survivor' && ids.length > 1) {
-      pool = pool.filter((id) => id !== socket.id);
-      state.gunnerId = pool[Math.floor(Math.random() * pool.length)];
-    } else {
-      if (state.lastGunnerId && pool.length > 1) {
-        pool = pool.filter((id) => id !== state.lastGunnerId);
-      }
-      state.gunnerId = pool[Math.floor(Math.random() * pool.length)];
-    }
+    const pool = (state.lastGunnerId && ids.length > 1)
+      ? ids.filter((id) => id !== state.lastGunnerId)
+      : ids;
+    state.gunnerId = pool[Math.floor(Math.random() * pool.length)];
     state.lastGunnerId = state.gunnerId;
 
     let i = 0;

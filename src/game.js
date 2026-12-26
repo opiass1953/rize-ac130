@@ -672,6 +672,15 @@ function formatMMSS(sec) {
 
 function renderLobbyList() {
   if (lobbyCountEl) lobbyCountEl.textContent = `${gameState.players.length}`;
+  // In real multiplayer, role selection is strictly up to the game (fair random rotation)!
+  if (rolePrefSelect) {
+    const isMulti = Boolean(gameState.online);
+    rolePrefSelect.classList.toggle('hidden', isMulti);
+    if (isMulti) {
+      rolePrefSelect.value = 'auto';
+      net.setPreferredRole('auto');
+    }
+  }
   lobbyPlayersList.innerHTML = gameState.players.map((p) => `
     <div class="lp-item">
       <span class="lp-dot" style="background:${p.appearance?.jacket || '#3fb88d'}"></span>
@@ -865,7 +874,7 @@ if (copyInviteBtn) {
   });
 }
 rolePrefSelect.addEventListener('change', () => net.setPreferredRole(rolePrefSelect.value));
-startMatchBtn.addEventListener('click', () => { sfx.unlock(); sfx.playClick(); net.setPreferredRole(rolePrefSelect.value); net.startMatch(); });
+startMatchBtn.addEventListener('click', () => { sfx.unlock(); sfx.playClick(); net.setPreferredRole(gameState.online ? 'auto' : rolePrefSelect.value); net.startMatch(); });
 muteBtn.addEventListener('click', () => { sfx.unlock(); const n = !sfx.muted; sfx.setMuted(n); muteBtn.textContent = n ? '🔇' : '🔊'; });
 
 // ===== INPUT =====

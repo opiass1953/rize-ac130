@@ -21,6 +21,24 @@ const ORBIT_START_ANGLE = -2.14;
 const ORBIT_ANGULAR_SPEED = 0.095;
 const AMMO_INIT = { '30mm': 120, '105mm': 14 };
 const VALID_WEATHERS = ['day', 'sunset', 'cloudy', 'rain', 'fog', 'night'];
+const AC130_MAX_HP = 3;
+const IGLA_INIT_AMMO = 4;
+const FLARE_COOLDOWN_SEC = 12.0;
+const FLARE_ACTIVE_SEC = 2.8;
+const IGLA_SPAWN_SPOTS = [
+  { buildingId: 'mosque', label: 'Şeyh Camii', x: -5.327, y: 0.236, z: -14.34 },
+  { buildingId: 'restaurant', label: 'Huzur Restoran', x: -5.90, y: 0.177, z: -15.22 },
+  { buildingId: 'cayhane', label: 'Çayhan Cafe', x: -4.02, y: 0.157, z: -14.86 },
+  { buildingId: 'toki', label: 'Çarşı / TOKİ', x: -3.25, y: 0.153, z: -15.47 },
+  { buildingId: 'ziraat', label: 'Ziraat Bankası', x: -4.469, y: 0.103, z: -15.408 },
+  { buildingId: 'belediye', label: 'Belediye', x: -4.017, y: 0.103, z: -15.194 },
+  { buildingId: 'pafuli', label: 'Pafuli Giyim', x: -3.749, y: 0.217, z: -13.482 },
+  { buildingId: 'altinzade', label: 'Altınzade Kuyumculuk', x: -3.348, y: 0.223, z: -13.356 },
+];
+function rollIglaSpawn() {
+  const sp = IGLA_SPAWN_SPOTS[Math.floor(Math.random() * IGLA_SPAWN_SPOTS.length)];
+  return { spawnId: sp.buildingId, label: sp.label, x: sp.x, y: sp.y, z: sp.z, holderId: null, ammo: IGLA_INIT_AMMO };
+}
 
 const LOBBY_SPAWNS = [
   { x: -3.90, z: -19.62 }, { x: -4.06, z: -19.74 }, { x: -3.74, z: -19.74 },
@@ -44,7 +62,13 @@ const state = {
   fuel: FUEL_MAX_SEC,
   fuelMax: FUEL_MAX_SEC,
   ammo: { ...AMMO_INIT },
+  ac130Hp: AC130_MAX_HP,
+  ac130MaxHp: AC130_MAX_HP,
+  flareCooldown: 0,
+  flareActiveTimer: 0,
+  igla: rollIglaSpawn(),
   winner: null,
+  winReason: null,
   roundNum: 0,
   orbitAngle: ORBIT_START_ANGLE,
   players: new Map(),
@@ -91,7 +115,14 @@ function broadcastState() {
     fuel: state.fuel,
     fuelMax: state.fuelMax,
     ammo: { ...state.ammo },
+    ac130Hp: state.ac130Hp,
+    ac130MaxHp: state.ac130MaxHp,
+    flareCooldown: Math.round(state.flareCooldown * 10) / 10,
+    flareMaxCooldown: FLARE_COOLDOWN_SEC,
+    flareActive: state.flareActiveTimer > 0,
+    igla: state.igla ? { ...state.igla } : null,
     winner: state.winner,
+    winReason: state.winReason,
     roundNum: state.roundNum,
     orbitAngle: state.orbitAngle,
     players: sortedPlayers,
@@ -155,8 +186,14 @@ io.on('connection', (socket) => {
     if (socket.id !== state.hostId || state.phase !== 'LOBBY' || state.players.size < 1) return;
     state.roundNum++;
     state.winner = null;
+    state.winReason = null;
     state.fuel = FUEL_MAX_SEC;
     state.ammo = { ...AMMO_INIT };
+    state.ac130Hp = AC130_MAX_HP;
+    state.ac130MaxHp = AC130_MAX_HP;
+    state.flareCooldown = 0;
+    state.flareActiveTimer = 0;
+    state.igla = rollIglaSpawn();
 
     // Multiplayer role selection is strictly authoritative random rotation (ignores client preference!)
     const ids = Array.from(state.players.keys());
@@ -217,6 +254,10 @@ io.on('connection', (socket) => {
           if (h.cause === 'collapse') crushedIds.push(h.id);
           if (p.hp <= 0) {
             p.alive = false;
+            if (state.igla && state.igla.holderId === p.id) {
+              state.igla.holderId = null;
+              state.igla.x = p.x; state.igla.y = p.y + 0.008; state.igla.z = p.z;
+            }
             const g = state.players.get(state.gunnerId);
             if (g) g.kills++;
           }
@@ -228,7 +269,51 @@ io.on('connection', (socket) => {
     broadcastState();
   });
 
+  socket.on('iglaPickup', () => {
+    if (state.phase !== 'HIDE_AND_TAKEOFF' && state.phase !== 'ACTIVE_COMBAT') return;
+    const p = state.players.get(socket.id);
+    if (!p || !p.alive || p.role !== 'survivor') return;
+    if (!state.igla || state.igla.holderId || state.igla.ammo <= 0) return;
+    state.igla.holderId = socket.id;
+    broadcastState();
+  });
+
+  socket.on('flareDeploy', () => {
+    if (state.phase !== 'ACTIVE_COMBAT' || socket.id !== state.gunnerId) return;
+    if (state.flareCooldown > 0) return;
+    state.flareCooldown = FLARE_COOLDOWN_SEC;
+    state.flareActiveTimer = FLARE_ACTIVE_SEC;
+    io.emit('flareSalvo');
+    broadcastState();
+  });
+
+  socket.on('iglaFire', ({ origin } = {}) => {
+    if (state.phase !== 'ACTIVE_COMBAT' || !state.igla || state.igla.holderId !== socket.id || state.igla.ammo <= 0) return;
+    state.igla.ammo--;
+    io.emit('iglaLaunch', { shooterId: socket.id, origin, decoyed: state.flareActiveTimer > 0 });
+    broadcastState();
+  });
+
+  socket.on('iglaResolve', ({ hit } = {}) => {
+    if (state.phase !== 'ACTIVE_COMBAT' || !state.igla || state.igla.holderId !== socket.id) return;
+    if (state.flareActiveTimer > 0 || !hit) return;
+    state.ac130Hp = Math.max(0, state.ac130Hp - 1);
+    io.emit('iglaHit', { ac130Hp: state.ac130Hp });
+    if (state.ac130Hp <= 0) {
+      state.winner = 'survivors';
+      state.winReason = 'shotdown';
+      state.phase = 'ROUND_END';
+      state.timer = ROUND_END_SEC;
+    }
+    broadcastState();
+  });
+
   socket.on('disconnect', () => {
+    const leaving = state.players.get(socket.id);
+    if (leaving && state.igla && state.igla.holderId === socket.id) {
+      state.igla.holderId = null;
+      state.igla.x = leaving.x; state.igla.y = leaving.y + 0.008; state.igla.z = leaving.z;
+    }
     state.players.delete(socket.id);
     state.hostId = pickOldestHost();
     if (state.gunnerId === socket.id && state.phase !== 'LOBBY') {
@@ -268,6 +353,8 @@ setInterval(() => {
   } else if (state.phase === 'ACTIVE_COMBAT') {
     state.fuel = Math.max(0, state.fuel - dt);
     state.timer = state.fuel;
+    state.flareCooldown = Math.max(0, state.flareCooldown - dt);
+    state.flareActiveTimer = Math.max(0, state.flareActiveTimer - dt);
     state.orbitAngle -= ORBIT_ANGULAR_SPEED * dt;
     checkWinCondition();
   } else if (state.phase === 'ROUND_END') {

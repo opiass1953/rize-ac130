@@ -295,13 +295,14 @@ class SoundEngine {
 
   setEngineLevel(level) {
     if (!this.engineGain || !this.ctx) return;
-    const c = Math.max(0, Math.min(1, level));
+    const c = Math.max(0, Math.min(1.25, level));
     const t = this.ctx.currentTime;
-    this.engineGain.gain.setTargetAtTime(c * 0.34, t, 0.25);
+    // Powerful heavy four-turboprop chest rumble when orbiting over downtown Rize!
+    this.engineGain.gain.setTargetAtTime(c * 0.56, t, 0.22);
     for (const p of this.propOscs) {
-      p.osc.frequency.setTargetAtTime(p.base * (0.94 + c * 0.12), t, 0.25);
+      p.osc.frequency.setTargetAtTime(p.base * (0.94 + c * 0.14), t, 0.22);
     }
-    this.propLfo.frequency.setTargetAtTime(3.6 + c * 1.9, t, 0.25);
+    this.propLfo.frequency.setTargetAtTime(3.6 + c * 2.2, t, 0.22);
   }
 
   // Raw, non-cartoony 30mm GAU-23/A autocannon: crisp supersonic muzzle crack + tight chest punch!
@@ -612,6 +613,95 @@ class SoundEngine {
     g.gain.exponentialRampToValueAtTime(0.001, t + 0.25);
     s.connect(bp); bp.connect(g); g.connect(this.master);
     s.start(t, Math.random() * 1.2, 0.27);
+  }
+
+  // Authentic 9K38 Igla MANPADS infrared seeker tone (growl beep -> solid high-pitch lock!)
+  playIglaTone(locked = false) {
+    if (!this.ctx || this.muted) return;
+    const now = this.ctx.currentTime;
+    if (this._lastIglaTone && now - this._lastIglaTone < (locked ? 0.11 : 0.24)) return;
+    this._lastIglaTone = now;
+    const o = this.ctx.createOscillator();
+    o.type = locked ? 'sawtooth' : 'triangle';
+    o.frequency.setValueAtTime(locked ? 1320 : 640, now);
+    const f = this.ctx.createBiquadFilter();
+    f.type = 'bandpass';
+    f.frequency.value = locked ? 1320 : 680;
+    f.Q.value = 3.0;
+    const g = this.ctx.createGain();
+    g.gain.setValueAtTime(0.001, now);
+    g.gain.linearRampToValueAtTime(locked ? 0.085 : 0.06, now + 0.015);
+    g.gain.exponentialRampToValueAtTime(0.001, now + (locked ? 0.10 : 0.16));
+    o.connect(f); f.connect(g); g.connect(this.master);
+    o.start(now); o.stop(now + (locked ? 0.11 : 0.17));
+  }
+
+  // Shoulder-fired 9K38 Igla solid-rocket booster launch thump + roaring whoosh!
+  playIglaLaunch() {
+    if (!this.ctx || this.muted || !this.pinkBuf) return;
+    const t = this.ctx.currentTime;
+    const thump = this.ctx.createBufferSource();
+    thump.buffer = this.brownBuf;
+    const tlp = this.ctx.createBiquadFilter();
+    tlp.type = 'lowpass'; tlp.frequency.setValueAtTime(280, t); tlp.frequency.exponentialRampToValueAtTime(55, t + 0.45);
+    const tg = this.ctx.createGain();
+    tg.gain.setValueAtTime(0.001, t); tg.gain.linearRampToValueAtTime(0.95, t + 0.02); tg.gain.exponentialRampToValueAtTime(0.001, t + 0.55);
+    thump.connect(tlp); tlp.connect(tg); tg.connect(this.master);
+    thump.start(t, 0.1, 0.6);
+
+    const whoosh = this.ctx.createBufferSource();
+    whoosh.buffer = this.pinkBuf;
+    const bp = this.ctx.createBiquadFilter();
+    bp.type = 'bandpass'; bp.frequency.setValueAtTime(980, t); bp.frequency.exponentialRampToValueAtTime(360, t + 1.45); bp.Q.value = 0.85;
+    const wg = this.ctx.createGain();
+    wg.gain.setValueAtTime(0.001, t); wg.gain.linearRampToValueAtTime(0.52, t + 0.08); wg.gain.exponentialRampToValueAtTime(0.001, t + 1.55);
+    whoosh.connect(bp); bp.connect(wg); wg.connect(this.master);
+    whoosh.start(t, 0.3, 1.6);
+  }
+
+  // Rapid metallic pyrotechnic AC-130 angel-wing flare dispenser cascade + hiss!
+  playFlareSalvo() {
+    if (!this.ctx || this.muted || !this.pinkBuf) return;
+    const t = this.ctx.currentTime;
+    for (let i = 0; i < 10; i++) {
+      const dt = i * 0.055;
+      const pop = this.ctx.createBufferSource();
+      pop.buffer = this.pinkBuf;
+      const hp = this.ctx.createBiquadFilter();
+      hp.type = 'bandpass'; hp.frequency.value = 1400 + Math.random() * 700; hp.Q.value = 2.0;
+      const g = this.ctx.createGain();
+      g.gain.setValueAtTime(0.001, t + dt);
+      g.gain.linearRampToValueAtTime(0.18, t + dt + 0.008);
+      g.gain.exponentialRampToValueAtTime(0.001, t + dt + 0.09);
+      pop.connect(hp); hp.connect(g); g.connect(this.master);
+      pop.start(t + dt, Math.random() * 0.8, 0.11);
+    }
+    const hiss = this.ctx.createBufferSource();
+    hiss.buffer = this.pinkBuf;
+    const bp = this.ctx.createBiquadFilter();
+    bp.type = 'bandpass'; bp.frequency.value = 1950; bp.Q.value = 0.65;
+    const hg = this.ctx.createGain();
+    hg.gain.setValueAtTime(0.001, t);
+    hg.gain.linearRampToValueAtTime(0.14, t + 0.12);
+    hg.gain.exponentialRampToValueAtTime(0.001, t + 1.8);
+    hiss.connect(bp); bp.connect(hg); hg.connect(this.master);
+    hiss.start(t, 0.2, 1.9);
+  }
+
+  // Urgent cockpit missile launch warning beep for AC-130 gunner!
+  playMissileWarning() {
+    if (!this.ctx || this.muted) return;
+    const t = this.ctx.currentTime;
+    for (let i = 0; i < 3; i++) {
+      const o = this.ctx.createOscillator();
+      o.type = 'square'; o.frequency.value = i % 2 === 0 ? 1120 : 880;
+      const g = this.ctx.createGain();
+      g.gain.setValueAtTime(0.001, t + i * 0.16);
+      g.gain.linearRampToValueAtTime(0.09, t + i * 0.16 + 0.01);
+      g.gain.exponentialRampToValueAtTime(0.001, t + i * 0.16 + 0.12);
+      o.connect(g); g.connect(this.master);
+      o.start(t + i * 0.16); o.stop(t + i * 0.16 + 0.13);
+    }
   }
 
   // Realistic rolling distant Karadeniz thunderstorm rumble

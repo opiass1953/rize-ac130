@@ -26,8 +26,28 @@ export function createNetwork(callbacks) {
   let localWeather = 'day';
   let localFuel = MATCH.fuelDurationSec;
   let localAmmo = { '30mm': MATCH.weapons['30mm'].ammo, '105mm': MATCH.weapons['105mm'].ammo };
+  let localAcHp = 3;
+  let localFlareCd = 0;
+  let localFlareActive = 0;
+  let localIgla = null;
   let localWinner = null;
+  let localWinReason = null;
   let localRoundNum = 0;
+
+  const LOCAL_IGLA_SPOTS = [
+    { spawnId: 'mosque', label: 'Şeyh Camii', x: -5.327, y: 0.236, z: -14.34 },
+    { spawnId: 'restaurant', label: 'Huzur Restoran', x: -5.90, y: 0.177, z: -15.22 },
+    { spawnId: 'cayhane', label: 'Çayhan Cafe', x: -4.02, y: 0.157, z: -14.86 },
+    { spawnId: 'toki', label: 'Çarşı / TOKİ', x: -3.25, y: 0.153, z: -15.47 },
+    { spawnId: 'ziraat', label: 'Ziraat Bankası', x: -4.469, y: 0.103, z: -15.408 },
+    { spawnId: 'belediye', label: 'Belediye', x: -4.017, y: 0.103, z: -15.194 },
+    { spawnId: 'pafuli', label: 'Pafuli Giyim', x: -3.749, y: 0.217, z: -13.482 },
+    { spawnId: 'altinzade', label: 'Altınzade Kuyumculuk', x: -3.348, y: 0.223, z: -13.356 },
+  ];
+  function rollLocalIgla() {
+    const sp = LOCAL_IGLA_SPOTS[Math.floor(Math.random() * LOCAL_IGLA_SPOTS.length)];
+    return { ...sp, holderId: null, ammo: 4 };
+  }
   let botDecisionTimer = 0;
   let emitTimer = 0;
   let preferredRole = 'auto';
@@ -88,7 +108,14 @@ export function createNetwork(callbacks) {
       fuel: localFuel,
       fuelMax: MATCH.fuelDurationSec,
       ammo: { ...localAmmo },
+      ac130Hp: localAcHp,
+      ac130MaxHp: 3,
+      flareCooldown: Math.round(localFlareCd * 10) / 10,
+      flareMaxCooldown: 12,
+      flareActive: localFlareActive > 0,
+      igla: localIgla ? { ...localIgla } : null,
       winner: localWinner,
+      winReason: localWinReason,
       roundNum: localRoundNum,
       orbitAngle: null,
       players: localPlayers.map((p) => ({ ...p })),
@@ -153,6 +180,12 @@ export function createNetwork(callbacks) {
           callbacks.onImpact(data);
         } else if (data.type === 'doorToggle' && callbacks.onDoorToggle) {
           callbacks.onDoorToggle(data);
+        } else if (data.type === 'flareSalvo' && callbacks.onFlareSalvo) {
+          callbacks.onFlareSalvo(data);
+        } else if (data.type === 'iglaLaunch' && callbacks.onIglaLaunch) {
+          callbacks.onIglaLaunch(data);
+        } else if (data.type === 'iglaHit' && callbacks.onIglaHit) {
+          callbacks.onIglaHit(data);
         }
       });
 
@@ -205,6 +238,9 @@ export function createNetwork(callbacks) {
         socket.on('shot', (data) => callbacks.onShot && callbacks.onShot(data));
         socket.on('impact', (data) => callbacks.onImpact && callbacks.onImpact(data));
         socket.on('doorToggle', (data) => callbacks.onDoorToggle && callbacks.onDoorToggle(data));
+        socket.on('flareSalvo', (data) => callbacks.onFlareSalvo && callbacks.onFlareSalvo(data));
+        socket.on('iglaLaunch', (data) => callbacks.onIglaLaunch && callbacks.onIglaLaunch(data));
+        socket.on('iglaHit', (data) => callbacks.onIglaHit && callbacks.onIglaHit(data));
         socket.on('chat', (data) => callbacks.onChat && callbacks.onChat(data));
       })
       .catch(() => {
@@ -291,8 +327,13 @@ export function createNetwork(callbacks) {
     if (localPhase !== 'LOBBY') return;
     localRoundNum++;
     localWinner = null;
+    localWinReason = null;
     localFuel = MATCH.fuelDurationSec;
     localAmmo = { '30mm': MATCH.weapons['30mm'].ammo, '105mm': MATCH.weapons['105mm'].ammo };
+    localAcHp = 3;
+    localFlareCd = 0;
+    localFlareActive = 0;
+    localIgla = rollLocalIgla();
 
     let candidates = localPlayers.map((p) => p.id);
     if (preferredRole === 'gunner') {
@@ -342,6 +383,55 @@ export function createNetwork(callbacks) {
     } else if (connected && mode === 'socketio' && socket) {
       socket.emit('doorToggle', { doorId, open });
     }
+  }
+
+  function sendIglaPickup() {
+    if (connected && mode === 'ws') { wsSend({ type: 'iglaPickup' }); return; }
+    if (connected && mode === 'socketio' && socket) { socket.emit('iglaPickup'); return; }
+    if (!localIgla || localIgla.holderId || localIgla.ammo <= 0) return;
+    localIgla.holderId = myId;
+    emitLocalState();
+  }
+
+  function sendFlareDeploy() {
+    if (connected && mode === 'ws') { wsSend({ type: 'flareDeploy' }); return; }
+    if (connected && mode === 'socketio' && socket) { socket.emit('flareDeploy'); return; }
+    if (localPhase !== 'ACTIVE_COMBAT' || localFlareCd > 0) return;
+    localFlareCd = 12.0;
+    localFlareActive = 2.8;
+    if (callbacks.onFlareSalvo) callbacks.onFlareSalvo({});
+    emitLocalState();
+  }
+
+  function sendIglaFire(origin) {
+    if (connected && mode === 'ws') { wsSend({ type: 'iglaFire', origin }); return; }
+    if (connected && mode === 'socketio' && socket) { socket.emit('iglaFire', { origin }); return; }
+    if (localPhase !== 'ACTIVE_COMBAT' || !localIgla || localIgla.holderId !== myId || localIgla.ammo <= 0) return;
+    localIgla.ammo--;
+    // In solo mode, if a bot is piloting AC-130, give it a cool 35% chance to deploy angel-wing flares!
+    if (localGunnerId !== myId && localFlareCd <= 0 && Math.random() < 0.35) {
+      localFlareCd = 12.0;
+      localFlareActive = 2.8;
+      if (callbacks.onFlareSalvo) callbacks.onFlareSalvo({});
+    }
+    const decoyed = localFlareActive > 0;
+    if (callbacks.onIglaLaunch) callbacks.onIglaLaunch({ shooterId: myId, origin, decoyed });
+    emitLocalState();
+  }
+
+  function sendIglaResolve(hit) {
+    if (connected && mode === 'ws') { wsSend({ type: 'iglaResolve', hit }); return; }
+    if (connected && mode === 'socketio' && socket) { socket.emit('iglaResolve', { hit }); return; }
+    if (localPhase !== 'ACTIVE_COMBAT' || localFlareActive > 0 || !hit) return;
+    localAcHp = Math.max(0, localAcHp - 1);
+    if (callbacks.onIglaHit) callbacks.onIglaHit({ ac130Hp: localAcHp });
+    if (localAcHp <= 0) {
+      localWinner = 'survivors';
+      localWinReason = 'shotdown';
+      localPhase = 'ROUND_END';
+      localTimer = MATCH.roundEndSec;
+    }
+    emitLocalState();
   }
 
   function sendGunnerShot(weapon, origin, target) {
@@ -420,6 +510,8 @@ export function createNetwork(callbacks) {
     } else if (localPhase === 'ACTIVE_COMBAT') {
       localFuel = Math.max(0, localFuel - dt);
       localTimer = localFuel;
+      localFlareCd = Math.max(0, localFlareCd - dt);
+      localFlareActive = Math.max(0, localFlareActive - dt);
       checkLocalWinCondition();
     } else if (localPhase === 'ROUND_END') {
       localTimer -= dt;
@@ -528,7 +620,14 @@ export function createNetwork(callbacks) {
       fuel: localFuel,
       fuelMax: MATCH.fuelDurationSec,
       ammo: { ...localAmmo },
+      ac130Hp: localAcHp,
+      ac130MaxHp: 3,
+      flareCooldown: Math.round(localFlareCd * 10) / 10,
+      flareMaxCooldown: 12,
+      flareActive: localFlareActive > 0,
+      igla: localIgla ? { ...localIgla } : null,
       winner: localWinner,
+      winReason: localWinReason,
       roundNum: localRoundNum,
       players: localPlayers,
       online: connected,
@@ -543,6 +642,10 @@ export function createNetwork(callbacks) {
     startMatch,
     sendPlayerPose,
     sendDoorToggle,
+    sendIglaPickup,
+    sendIglaFire,
+    sendIglaResolve,
+    sendFlareDeploy,
     sendGunnerShot,
     reportImpact,
     stepLocal,

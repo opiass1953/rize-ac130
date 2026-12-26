@@ -5,7 +5,7 @@
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
   <title>Rize AC-130 Avı</title>
   <link rel="icon" type="image/svg+xml" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect width='32' height='32' rx='8' fill='%230b131c'/%3E%3Cpath d='M10 8h12l-2 16a2 2 0 0 1-2 2h-4a2 2 0 0 1-2-2L10 8z' fill='%23b91c1c' stroke='%23e2f5ee' stroke-width='2'/%3E%3C/svg%3E" />
-  <link rel="stylesheet" href="./styles.css?v=14" />
+  <link rel="stylesheet" href="./styles.css?v=15" />
   <script type="importmap">
     {
       "imports": {
@@ -207,8 +207,41 @@
 
     <div id="interact-prompt" class="interact-prompt glass hidden">[E] Kapıyı Aç</div>
 
+    <!-- Saklanan Envanteri: [1] Dürbün, [2] 9K38 İgla AA -->
+    <div id="surv-inventory" class="surv-inv glass">
+      <button id="inv-slot-1" type="button" class="inv-slot active" title="Dürbün [1] · Sağ tık zoom">
+        <span class="inv-key">1</span>
+        <span class="inv-icon">🔭</span>
+        <span class="inv-name">Dürbün</span>
+      </button>
+      <button id="inv-slot-2" type="button" class="inv-slot empty" title="9K38 İgla AA [2] · Evlerin içinden bul!">
+        <span class="inv-key">2</span>
+        <span class="inv-icon">🚀</span>
+        <span class="inv-name" id="inv-igla-name">Boş</span>
+        <span class="inv-ammo hidden" id="inv-igla-ammo">4</span>
+      </button>
+    </div>
+
     <div class="hud-controls glass">
-      <kbd>WASD</kbd> Yürü · <kbd>Shift</kbd> Depar · <kbd>C</kbd> Eğil · <kbd>Z</kbd> Yat · <kbd>Q/V</kbd> Yaslan · <kbd>E</kbd> Kapı · <kbd>Space</kbd> Zıpla
+      <kbd>WASD</kbd> Yürü · <kbd>Shift</kbd> Depar · <kbd>C</kbd> Eğil · <kbd>Z</kbd> Yat · <kbd>1/2</kbd> Envanter · <kbd>E</kbd> Al/Kapı · <kbd>Sağ Tık</kbd> Dürbün
+    </div>
+  </div>
+
+  <!-- Dürbün Görüş Maskesi -->
+  <div id="bino-overlay" class="bino-overlay hidden">
+    <div class="bino-lenses">
+      <div class="bino-cross"></div>
+      <div class="bino-readout" id="bino-readout">AC-130 · 920m · 4x</div>
+    </div>
+  </div>
+
+  <!-- 9K38 İgla Kilitlenme Arayüzü -->
+  <div id="igla-overlay" class="igla-overlay hidden">
+    <div id="igla-reticle" class="igla-reticle">
+      <div class="igla-ring"></div>
+      <div class="igla-diamond"></div>
+      <div id="igla-status" class="igla-status">HEDEFİ İZLE (3.0s)</div>
+      <div class="igla-bar"><i id="igla-lock-fill"></i></div>
     </div>
   </div>
 
@@ -256,14 +289,18 @@
       <div class="flir-bl">
         <div id="wpn-30-card" class="flir-wpn active">[1] 30 mm &nbsp;<strong id="ammo-30">120</strong></div>
         <div id="wpn-105-card" class="flir-wpn">[2] 105 mm &nbsp;<strong id="ammo-105">14</strong></div>
+        <button id="flare-hud-btn" type="button" class="flir-flare-btn">[F] FLARE &nbsp;<strong id="flare-status">RDY</strong></button>
       </div>
+
+      <div id="missile-warn" class="missile-warn hidden">⚠ FÜZE GELİYOR — [F] FLARE AT!</div>
 
       <div class="flir-bc">
         <span id="flir-status">L1514 &nbsp; RDY</span>
-        <span class="flir-hint">Fare: Hedef/Kamera · Sol Tık: Ateş · Sağ Tık/Tekerlek: Zoom · T: Termal</span>
+        <span class="flir-hint">Fare: Hedef · Sol Tık: Ateş · Sağ Tık/Tekerlek: Zoom · T: Termal · F: Flare</span>
       </div>
 
       <div class="flir-br">
+        <div id="ac-hull-row" class="ac-hull">GÖVDE <i class="hull-pip on"></i><i class="hull-pip on"></i><i class="hull-pip on"></i></div>
         <div>YAKIT <strong id="gunner-fuel-pct">%100</strong></div>
         <div id="gunner-timer">1:20</div>
       </div>
@@ -281,6 +318,6 @@
     </div>
   </div>
 
-  <script type="module" src="./src/game.js?v=50"></script>
+  <script type="module" src="./src/game.js?v=51"></script>
 </body>
 </html>

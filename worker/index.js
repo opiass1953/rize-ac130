@@ -8,6 +8,26 @@ const ORBIT_START_ANGLE = -2.14;
 const ORBIT_ANGULAR_SPEED = 0.095;
 const AMMO_INIT = { "30mm": 120, "105mm": 14 };
 const VALID_WEATHERS = ["day", "sunset", "cloudy", "rain", "fog", "night"];
+const AC130_MAX_HP = 3;
+const IGLA_INIT_AMMO = 4;
+const FLARE_COOLDOWN_SEC = 12.0;
+const FLARE_ACTIVE_SEC = 2.8;
+
+const IGLA_SPAWN_SPOTS = [
+  { buildingId: "mosque", label: "Şeyh Camii", x: -5.327, y: 0.236, z: -14.34 },
+  { buildingId: "restaurant", label: "Huzur Restoran", x: -5.90, y: 0.177, z: -15.22 },
+  { buildingId: "cayhane", label: "Çayhan Cafe", x: -4.02, y: 0.157, z: -14.86 },
+  { buildingId: "toki", label: "Çarşı / TOKİ", x: -3.25, y: 0.153, z: -15.47 },
+  { buildingId: "ziraat", label: "Ziraat Bankası", x: -4.469, y: 0.103, z: -15.408 },
+  { buildingId: "belediye", label: "Belediye", x: -4.017, y: 0.103, z: -15.194 },
+  { buildingId: "pafuli", label: "Pafuli Giyim", x: -3.749, y: 0.217, z: -13.482 },
+  { buildingId: "altinzade", label: "Altınzade Kuyumculuk", x: -3.348, y: 0.223, z: -13.356 },
+];
+
+function rollIglaSpawn() {
+  const sp = IGLA_SPAWN_SPOTS[Math.floor(Math.random() * IGLA_SPAWN_SPOTS.length)];
+  return { spawnId: sp.buildingId, label: sp.label, x: sp.x, y: sp.y, z: sp.z, holderId: null, ammo: IGLA_INIT_AMMO };
+}
 
 const LOBBY_SPAWNS = [
   { x: -3.90, z: -19.62 }, { x: -4.06, z: -19.74 },
@@ -40,7 +60,14 @@ function defaultState() {
     fuel: FUEL_MAX_SEC,
     fuelMax: FUEL_MAX_SEC,
     ammo: { ...AMMO_INIT },
+    ac130Hp: AC130_MAX_HP,
+    ac130MaxHp: AC130_MAX_HP,
+    flareCooldown: 0,
+    flareMaxCooldown: FLARE_COOLDOWN_SEC,
+    flareActiveTimer: 0,
+    igla: rollIglaSpawn(),
     winner: null,
+    winReason: null,
     roundNum: 0,
     orbitAngle: ORBIT_START_ANGLE,
     players: {},
@@ -102,7 +129,14 @@ export class GameRoom extends DurableObject {
       fuel: Math.round(s.fuel * 100) / 100,
       fuelMax: s.fuelMax,
       ammo: { ...s.ammo },
+      ac130Hp: s.ac130Hp ?? AC130_MAX_HP,
+      ac130MaxHp: s.ac130MaxHp ?? AC130_MAX_HP,
+      flareCooldown: Math.round((s.flareCooldown || 0) * 10) / 10,
+      flareMaxCooldown: FLARE_COOLDOWN_SEC,
+      flareActive: (s.flareActiveTimer || 0) > 0,
+      igla: s.igla ? { ...s.igla } : null,
       winner: s.winner,
+      winReason: s.winReason || null,
       roundNum: s.roundNum,
       orbitAngle: Math.round(s.orbitAngle * 10000) / 10000,
       players: sortedPlayers,
@@ -239,8 +273,14 @@ export class GameRoom extends DurableObject {
       if (cid !== s.hostId || s.phase !== "LOBBY" || ids.length === 0) return;
       s.roundNum++;
       s.winner = null;
+      s.winReason = null;
       s.fuel = FUEL_MAX_SEC;
       s.ammo = { ...AMMO_INIT };
+      s.ac130Hp = AC130_MAX_HP;
+      s.ac130MaxHp = AC130_MAX_HP;
+      s.flareCooldown = 0;
+      s.flareActiveTimer = 0;
+      s.igla = rollIglaSpawn();
       s.orbitAngle = ORBIT_START_ANGLE;
 
       // Multiplayer role selection is strictly authoritative random rotation (ignores client preference!)
@@ -303,6 +343,10 @@ export class GameRoom extends DurableObject {
           if (h.cause === "collapse") crushedIds.push(h.id);
           if (p.hp <= 0) {
             p.alive = false;
+            if (s.igla && s.igla.holderId === p.id) {
+              s.igla.holderId = null;
+              s.igla.x = p.x; s.igla.y = p.y + 0.008; s.igla.z = p.z;
+            }
             const g = s.players[s.gunnerId];
             if (g) g.kills = (g.kills || 0) + 1;
           }
@@ -319,6 +363,48 @@ export class GameRoom extends DurableObject {
       this.checkWinCondition();
       await this.persist();
       this.broadcastState();
+    } else if (ev === "iglaPickup") {
+      if (s.phase !== "HIDE_AND_TAKEOFF" && s.phase !== "ACTIVE_COMBAT") return;
+      const p = s.players[cid];
+      if (!p || !p.alive || p.role !== "survivor") return;
+      if (!s.igla || s.igla.holderId || s.igla.ammo <= 0) return;
+      s.igla.holderId = cid;
+      await this.persist();
+      this.broadcastState();
+    } else if (ev === "flareDeploy") {
+      if (s.phase !== "ACTIVE_COMBAT" || cid !== s.gunnerId) return;
+      if ((s.flareCooldown || 0) > 0) return;
+      s.flareCooldown = FLARE_COOLDOWN_SEC;
+      s.flareActiveTimer = FLARE_ACTIVE_SEC;
+      this.broadcast({ type: "flareSalvo" });
+      await this.persist();
+      this.broadcastState();
+    } else if (ev === "iglaFire") {
+      if (s.phase !== "ACTIVE_COMBAT") return;
+      if (!s.igla || s.igla.holderId !== cid || s.igla.ammo <= 0) return;
+      s.igla.ammo--;
+      const decoyed = (s.flareActiveTimer || 0) > 0;
+      this.broadcast({
+        type: "iglaLaunch",
+        shooterId: cid,
+        origin: data.origin,
+        decoyed,
+      });
+      await this.persist();
+      this.broadcastState();
+    } else if (ev === "iglaResolve") {
+      if (s.phase !== "ACTIVE_COMBAT" || !s.igla || cid !== s.igla.holderId) return;
+      if ((s.flareActiveTimer || 0) > 0 || !data.hit) return;
+      s.ac130Hp = Math.max(0, (s.ac130Hp ?? AC130_MAX_HP) - 1);
+      this.broadcast({ type: "iglaHit", ac130Hp: s.ac130Hp });
+      if (s.ac130Hp <= 0) {
+        s.winner = "survivors";
+        s.winReason = "shotdown";
+        s.phase = "ROUND_END";
+        s.timer = ROUND_END_SEC;
+      }
+      await this.persist();
+      this.broadcastState();
     }
   }
 
@@ -326,6 +412,11 @@ export class GameRoom extends DurableObject {
     const tags = this.ctx.getTags(ws);
     const cid = tags && tags[0];
     if (!cid) return;
+    const leaving = this.state.players[cid];
+    if (leaving && this.state.igla && this.state.igla.holderId === cid) {
+      this.state.igla.holderId = null;
+      this.state.igla.x = leaving.x; this.state.igla.y = leaving.y + 0.008; this.state.igla.z = leaving.z;
+    }
     delete this.state.players[cid];
     this.state.hostId = pickOldestHost(this.state);
     if (this.state.gunnerId === cid && this.state.phase !== "LOBBY") {
@@ -372,6 +463,8 @@ export class GameRoom extends DurableObject {
     } else if (s.phase === "ACTIVE_COMBAT") {
       s.fuel = Math.max(0, s.fuel - dt);
       s.timer = s.fuel;
+      s.flareCooldown = Math.max(0, (s.flareCooldown || 0) - dt);
+      s.flareActiveTimer = Math.max(0, (s.flareActiveTimer || 0) - dt);
       s.orbitAngle -= ORBIT_ANGULAR_SPEED * dt;
       this.checkWinCondition();
     } else if (s.phase === "ROUND_END") {

@@ -116,6 +116,102 @@ canvas { display: block; width: 100%; height: 100%; }
   padding: 6px 12px; border-radius: 99px; font-size: 0.74rem; font-weight: 600; color: var(--text);
   pointer-events: none;
 }
+
+/* Survivor Inventory Hotbar ([1] Dürbün, [2] 9K38 İgla AA) */
+.surv-inv {
+  position: fixed; bottom: 54px; right: 64px; z-index: 21;
+  display: flex; gap: 6px; padding: 6px; border-radius: 12px;
+}
+.inv-slot {
+  position: relative; width: 74px; height: 56px; border-radius: 9px;
+  border: 1px solid rgba(255,255,255,0.18); background: rgba(12,20,28,0.62);
+  color: var(--text); display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 2px;
+  cursor: pointer; transition: border-color 0.12s, background 0.12s;
+}
+.inv-slot.active { border-color: #6ee7b7; background: rgba(47,179,132,0.28); box-shadow: 0 0 12px rgba(63,184,141,0.3); }
+.inv-slot.empty { opacity: 0.48; border-style: dashed; }
+.inv-key { position: absolute; top: 3px; left: 5px; font-size: 0.60rem; font-weight: 800; color: #94a3b8; }
+.inv-icon { font-size: 1.05rem; line-height: 1; }
+.inv-name { font-size: 0.62rem; font-weight: 700; white-space: nowrap; }
+.inv-ammo {
+  position: absolute; top: 2px; right: 5px; font-size: 0.62rem; font-weight: 800;
+  color: #fde047;
+}
+
+/* Binoculars Dual-Lens Overlay */
+.bino-overlay {
+  position: fixed; inset: 0; z-index: 16; pointer-events: none;
+  background: radial-gradient(circle at 36% 50%, transparent 0 22%, rgba(2,6,10,0.96) 27%),
+              radial-gradient(circle at 64% 50%, transparent 0 22%, rgba(2,6,10,0.96) 27%);
+}
+.bino-lenses {
+  position: absolute; inset: 0; display: flex; align-items: center; justify-content: center;
+}
+.bino-cross {
+  width: 240px; height: 2px; position: relative;
+  background: linear-gradient(90deg, transparent, rgba(160,255,210,0.75) 35%, rgba(160,255,210,0.75) 65%, transparent);
+}
+.bino-cross::after {
+  content: ""; position: absolute; left: 50%; top: -54px; width: 2px; height: 110px; transform: translateX(-50%);
+  background: linear-gradient(180deg, transparent, rgba(160,255,210,0.75) 35%, rgba(160,255,210,0.75) 65%, transparent);
+}
+.bino-readout {
+  position: absolute; bottom: 21%; left: 50%; transform: translateX(-50%);
+  padding: 5px 12px; border-radius: 99px; background: rgba(5,15,12,0.75); border: 1px solid rgba(110,231,183,0.45);
+  color: #86efac; font-size: 0.78rem; font-weight: 700; font-family: monospace; letter-spacing: 0.06em;
+}
+
+/* 9K38 Igla Lock-On Overlay */
+.igla-overlay {
+  position: fixed; inset: 0; z-index: 16; pointer-events: none;
+  display: flex; align-items: center; justify-content: center;
+}
+.igla-reticle {
+  position: relative; width: 150px; height: 150px; display: flex; align-items: center; justify-content: center;
+  flex-direction: column;
+}
+.igla-ring {
+  position: absolute; inset: 0; border-radius: 50%; border: 2px solid rgba(250,204,21,0.55);
+  box-shadow: 0 0 18px rgba(250,204,21,0.18);
+}
+.igla-diamond {
+  width: 28px; height: 28px; border: 2px solid rgba(250,204,21,0.85); transform: rotate(45deg);
+  transition: border-color 0.12s, transform 0.12s;
+}
+.igla-overlay.locking .igla-ring { border-color: #facc15; animation: iglaPulse 0.45s infinite alternate; }
+.igla-overlay.locked .igla-ring { border-color: #ef4444; box-shadow: 0 0 28px rgba(239,68,68,0.6); }
+.igla-overlay.locked .igla-diamond { border-color: #ef4444; transform: rotate(45deg) scale(1.22); box-shadow: 0 0 16px rgba(239,68,68,0.7); }
+.igla-status {
+  position: absolute; top: 158px; white-space: nowrap;
+  padding: 3px 10px; border-radius: 6px; background: rgba(12,16,20,0.82);
+  font-size: 0.72rem; font-weight: 800; color: #fde047; font-family: monospace; letter-spacing: 0.06em;
+}
+.igla-overlay.locked .igla-status { color: #fca5a5; background: rgba(127,29,29,0.88); }
+.igla-bar {
+  position: absolute; top: 184px; width: 120px; height: 6px; border-radius: 99px;
+  background: rgba(0,0,0,0.65); overflow: hidden; border: 1px solid rgba(255,255,255,0.22);
+}
+.igla-bar i { display: block; height: 100%; width: 0%; background: linear-gradient(90deg, #facc15, #ef4444); }
+@keyframes iglaPulse { from { transform: scale(0.96); } to { transform: scale(1.04); } }
+
+/* AC-130 Hull HP, Flare Button & Missile Warning */
+.flir-flare-btn {
+  margin-top: 6px; padding: 4px 10px; border-radius: 5px; pointer-events: auto; cursor: pointer;
+  border: 1px solid rgba(251,191,36,0.6); background: rgba(20,24,28,0.78);
+  color: #fde68a; font-family: monospace; font-size: 0.78rem; font-weight: 700;
+}
+.flir-flare-btn.cooling { border-color: rgba(255,255,255,0.25); color: #94a3b8; cursor: not-allowed; }
+.ac-hull { display: flex; align-items: center; gap: 4px; justify-content: flex-end; font-size: 0.76rem; margin-bottom: 3px; }
+.hull-pip { display: inline-block; width: 14px; height: 8px; border-radius: 2px; background: rgba(255,255,255,0.16); border: 1px solid rgba(255,255,255,0.28); }
+.hull-pip.on { background: #4ade80; border-color: #bbf7d0; box-shadow: 0 0 6px rgba(74,222,128,0.6); }
+.hull-pip.on.low { background: #ef4444; border-color: #fecaca; box-shadow: 0 0 6px rgba(239,68,68,0.7); }
+.missile-warn {
+  position: fixed; top: 88px; left: 50%; transform: translateX(-50%); z-index: 25;
+  padding: 7px 16px; border-radius: 8px; background: rgba(185,28,28,0.90); border: 1px solid #fecaca;
+  color: #fff; font-weight: 800; font-size: 0.88rem; letter-spacing: 0.08em;
+  animation: mwFlash 0.35s infinite alternate;
+}
+@keyframes mwFlash { from { opacity: 0.7; } to { opacity: 1; transform: translateX(-50%) scale(1.03); } }
 .entry-badge {
   align-self: flex-start; font-size: 0.66rem; font-weight: 700; letter-spacing: 0.1em;
   padding: 4px 9px; border-radius: 99px; background: rgba(63,184,141,0.18); color: #7ef0c4; border: 1px solid rgba(63,184,141,0.4);

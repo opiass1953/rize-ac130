@@ -640,7 +640,19 @@ export function createArena(scene, physics) {
     if (pos.z > b.maxZ - r) { pos.z = b.maxZ - r; touchedEdge = true; }
     if (touchedEdge) { if (area === 'lobby') lobbyPulse = 0.34; else arenaPulse = 0.34; }
 
-    if (area === 'lobby') return pos;
+    if (area === 'lobby') {
+      if (LOBBY.statue) {
+        const dx = pos.x - LOBBY.statue.x, dz = pos.z - LOBBY.statue.z;
+        const d = Math.hypot(dx, dz), minD = LOBBY.statue.radius + r;
+        if (d < minD && d > 1e-4) {
+          pos.x = LOBBY.statue.x + (dx / d) * minD;
+          pos.z = LOBBY.statue.z + (dz / d) * minD;
+        } else if (d <= 1e-4) {
+          pos.z = LOBBY.statue.z - minD;
+        }
+      }
+      return pos;
+    }
 
     // 1. Static Clock Tower cylinder (disappears when collapsed!)
     for (const sc of staticColliders) {

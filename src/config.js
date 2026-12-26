@@ -60,15 +60,16 @@ export const LOBBY = {
   floorY: 0.064,
   bounds: { minX: -4.38, maxX: -3.42, minZ: -20.11, maxZ: -19.42 },
   teaTower: { x: -3.92, z: -18.803, radius: 0.18 },
+  statue: { x: -3.90, z: -19.76, radius: 0.062 },
   spawns: [
-    { x: -3.90, z: -19.62 },
-    { x: -4.06, z: -19.74 },
-    { x: -3.74, z: -19.74 },
-    { x: -4.04, z: -19.90 },
-    { x: -3.76, z: -19.90 },
-    { x: -3.90, z: -19.96 },
-    { x: -3.90, z: -19.80 },
-    { x: -4.12, z: -19.58 },
+    { x: -3.90, z: -19.56 },
+    { x: -4.11, z: -19.65 },
+    { x: -3.69, z: -19.65 },
+    { x: -4.15, z: -19.80 },
+    { x: -3.65, z: -19.80 },
+    { x: -4.08, z: -19.95 },
+    { x: -3.72, z: -19.95 },
+    { x: -3.90, z: -19.99 },
   ],
 };
 
@@ -156,7 +157,7 @@ export const CHARACTER_OPTIONS = {
 };
 
 export const BOT_NAMES = [
-  'LazUşaği',
+  'LazUşağı',
   'ÇaycıHüseyin',
   'KaradenizFırtına',
   'AyderKral',

@@ -1,6 +1,7 @@
 import * as THREE from 'three';
 import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js';
 import { DRACOLoader } from 'three/addons/loaders/DRACOLoader.js';
+import { FBXLoader } from 'three/addons/loaders/FBXLoader.js';
 import { EffectComposer } from 'three/addons/postprocessing/EffectComposer.js';
 import { RenderPass } from 'three/addons/postprocessing/RenderPass.js';
 import { UnrealBloomPass } from 'three/addons/postprocessing/UnrealBloomPass.js';
@@ -12,7 +13,7 @@ import { LOBBY, ARENA, PLAYER, MATCH, CHARACTER_OPTIONS } from './config.js';
 import { createCharacterMesh } from './character.js?v=3';
 import { createPhysicsFX } from './physics.js?v=11';
 import { createAC130 } from './ac130.js?v=8';
-import { createArena } from './arena.js?v=24';
+import { createArena } from './arena.js?v=25';
 import { createNetwork } from './network.js?v=8';
 import { sfx } from './audio.js?v=11';
 import { buildIglaMesh, createFlareSalvoFX, createIglaMissileFX } from './igla.js?v=2';
@@ -383,7 +384,7 @@ if (flareHudBtn) flareHudBtn.addEventListener('click', () => {
 
 // Dedicated Live 3D Character Studio Preview on the open right side of #entry-overlay!
 const previewChar = createCharacterMesh(myProfile.nick, myProfile.appearance);
-const PREVIEW_POS = new THREE.Vector3(LOBBY.center.x, LOBBY.floorY, -19.86);
+const PREVIEW_POS = new THREE.Vector3(LOBBY.center.x, LOBBY.floorY, -19.99);
 previewChar.group.position.copy(PREVIEW_POS);
 previewChar.getLabelSprite().visible = false;
 scene.add(previewChar.group);
@@ -1225,6 +1226,64 @@ gltfLoader.load(`./assets/rize_map.glb?v=11`, (gltf) => {
 
 ac130.load(() => { acLoaded = true; loaderStatus.textContent = 'AC-130J Ghostrider hazır!'; progressBar.style.width = mapLoaded ? '95%' : '50%'; checkReady(); });
 
+// Centerpiece Lobby Monument: Hamsi ve Adam Heykeli (FBX) + low circular marble plinth
+{
+  const plinthH = 0.008;
+  const plinthGeo = new THREE.CylinderGeometry(0.056, 0.062, plinthH, 32);
+  const plinthMat = new THREE.MeshStandardMaterial({ color: '#cfd8dc', roughness: 0.62, metalness: 0.08 });
+  const plinth = new THREE.Mesh(plinthGeo, plinthMat);
+  plinth.position.set(LOBBY.center.x, LOBBY.floorY + plinthH * 0.5, LOBBY.center.z);
+  plinth.receiveShadow = true;
+  plinth.castShadow = true;
+  scene.add(plinth);
+
+  const statueRimGeo = new THREE.TorusGeometry(0.056, 0.0025, 10, 36);
+  statueRimGeo.rotateX(Math.PI / 2);
+  const statueRim = new THREE.Mesh(statueRimGeo, new THREE.MeshStandardMaterial({ color: '#64748b', roughness: 0.45, metalness: 0.35 }));
+  statueRim.position.set(LOBBY.center.x, LOBBY.floorY + plinthH, LOBBY.center.z);
+  scene.add(statueRim);
+
+  const statueLight = new THREE.PointLight('#fff1d6', 0.28, 0.42, 0);
+  statueLight.position.set(LOBBY.center.x, LOBBY.floorY + 0.09, LOBBY.center.z - 0.08);
+  statueLight.userData._thermalSkip = true;
+  scene.add(statueLight);
+
+  const fbxLoader = new FBXLoader();
+  fbxLoader.load(
+    './assets/hamsi_ve_adam_heykeli.fbx?v=1',
+    (fbx) => {
+      fbx.traverse((child) => {
+        if (!child.isMesh) return;
+        child.castShadow = true;
+        child.receiveShadow = true;
+        const mats = Array.isArray(child.material) ? child.material : [child.material];
+        for (const m of mats) {
+          if (!m) continue;
+          if (m.map) m.map.colorSpace = THREE.SRGBColorSpace;
+          if ('shininess' in m && m.shininess > 28) m.shininess = 22;
+        }
+      });
+      fbx.updateMatrixWorld(true);
+      const rawBox = new THREE.Box3().setFromObject(fbx);
+      const rawSize = new THREE.Vector3();
+      rawBox.getSize(rawSize);
+      const targetH = 0.132; // Heroic centerpiece (~4.1x player height) in exact middle of lobby terrace
+      const s = targetH / Math.max(rawSize.y, 1e-4);
+      fbx.scale.setScalar(s);
+      fbx.updateMatrixWorld(true);
+      const scaledBox = new THREE.Box3().setFromObject(fbx);
+      const scaledCenter = new THREE.Vector3();
+      scaledBox.getCenter(scaledCenter);
+      fbx.position.x += LOBBY.center.x - scaledCenter.x;
+      fbx.position.z += LOBBY.center.z - scaledCenter.z;
+      fbx.position.y += (LOBBY.floorY + plinthH) - scaledBox.min.y;
+      scene.add(fbx);
+    },
+    undefined,
+    (err) => { console.warn('Hamsi ve Adam heykeli yüklenemedi:', err); }
+  );
+}
+
 net.connect(myProfile.nick, myProfile.appearance);
 
 // ===== UI EVENTS =====
@@ -1432,7 +1491,7 @@ window.addEventListener('keydown', (e) => {
   }
 });
 window.addEventListener('keyup', (e) => keys.delete(e.key.toLowerCase()));
-window.addEventListener('blur', () => { keys.clear(); firingHeld = false; draggingCam = false; });
+window.addEventListener('blur', () => { keys.clear(); firingHeld = false; draggingCam = false; updatePointerLockHint(); });
 renderer.domElement.addEventListener('contextmenu', (e) => e.preventDefault());
 
 renderer.domElement.addEventListener('pointerdown', (e) => {
@@ -1471,6 +1530,7 @@ renderer.domElement.addEventListener('pointerdown', (e) => {
 window.addEventListener('pointerup', () => { firingHeld = false; draggingCam = false; });
 
 window.addEventListener('pointermove', (e) => {
+  if (settingsOpen) return;
   ndcMouse.x = (e.clientX / window.innerWidth) * 2 - 1;
   ndcMouse.y = -(e.clientY / window.innerHeight) * 2 + 1;
 
@@ -1502,6 +1562,7 @@ window.addEventListener('pointermove', (e) => {
 });
 
 renderer.domElement.addEventListener('wheel', (e) => {
+  if (settingsOpen) return;
   if (gameState.phase === 'ACTIVE_COMBAT' && isMyRole('gunner')) {
     gunnerZoomLevel = THREE.MathUtils.clamp(gunnerZoomLevel + (e.deltaY > 0 ? -1 : 1), 0, zoomFovs.length - 1);
     updateHUD();

@@ -435,17 +435,42 @@ export function createArena(scene, physics) {
       tmpBox.getCenter(tmpCenter);
       tmpBox.getSize(tmpSize);
 
+      // Authentic real-world Rize downtown building names (Cumhuriyet Cd., Atatürk Cd., Tophane, Kazım Karabekir Cd.)
+      const REAL_RIZE_BUILDINGS = [
+        'RHİSOS OTEL', 'RHİSOS GOLD OTEL', 'ERDEM OTEL', 'KELEŞ HOTEL', 'ŞİMAL OTEL',
+        'GRAND 464 OTEL', 'OKUTUR HOTEL', 'DENİZBANK (CUMHURİYET CD.)', 'ALBARAKA TÜRK ŞUBESİ',
+        'YAPI KREDİ (MEYDAN)', 'VAKIFBANK RİZE ŞUBESİ', 'AKBANK (CUMHURİYET CD.)', 'NANNA PASTANESİ',
+        'MİS LAHMACUN', 'KÖŞK MOBİLYA', 'ŞAHANE MOBİLYA', 'RİZE ÇAY ÇARŞISI', 'ATATÜRK CD. İŞHANI',
+        'CUMHURİYET CD. PASAJI', 'TEVFİK İLERİ İŞHANI', 'TOPHANE APARTMANI', 'YENİKÖY APARTMANI',
+        'MENDERES BLV. BLOK', 'KAZIM KARABEKİR ÇARŞISI', 'BELEDİYE EK BİNA', 'MERKEZ ECZANESİ',
+        'SAHİL FIRINI', 'ŞİFA ECZANESİ', 'KARADENİZ PİDE SALONU', 'ÇAYKUR SATIŞ MAĞAZASI',
+        'KAÇKAR KUYUMCULUK', 'RİZE TİCARET ODASI', 'DEMOKRASİ MEYDANI İŞHANI', 'AYDER TURİZM OFİSİ',
+        'SÜRMENE BIÇAK EVİ', 'POYRAZ İLETİŞİM', 'LİMAN KAFE', 'MEYDAN OPTİK', 'ÇİMENLER MARKET',
+        'ZAFER KIRAATHANESİ', 'RİZE SAHAFLAR ÇARŞISI', 'FINDIK & ÇAY PAZARI', 'KALE APARTMANI',
+        'RİZE HALK EĞİTİM', 'DOĞU KARADENİZ İŞHANI', 'EMİNÖNÜ PASAJI', 'YAYLA KONAKLARI',
+        'MARTI APARTMANI', 'BAŞAK APARTMANI', 'ÇINAR APARTMANI', 'YILDIZ İŞ MERKEZİ',
+        'SAHİL POLİKLİNİĞİ', 'PALANDÖKEN APT.', 'İSLAMPAŞA APARTMANI', 'GÜLBAHAR APARTMANI',
+        'ÇAMLIHEMŞİN KONAĞI', 'ÇAYELİ LOKANTASI', 'İKİZDERE PİDE', 'ARDEŞEN TURİZM',
+        'FINDIKLI APARTMANI', 'PAZAR ÇARŞISI', 'HOPA APARTMANI', 'MEYDAN KİTAPÇISI',
+        'TERZİLER PASAJI', 'BİM (CUMHURİYET CD.)', 'A101 (ATATÜRK CD.)', 'MİGROS JET (MEYDAN)',
+        'ŞOK MARKET (TOPHANE)', 'GRATIS (CUMHURİYET CD.)', 'LC WAİKİKİ RİZE', 'DEFACTO (CUMHURİYET CD.)',
+        'MAVİ (MEYDAN)', 'TURKCELL (CUMHURİYET CD.)', 'VODAFONE (ATATÜRK CD.)', 'TÜRK TELEKOM (MEYDAN)',
+        'GARANTİ BBVA (RİZE)', 'İŞ BANKASI (MEYDAN)', 'HALKBANK (RİZE)', 'QNB FİNANSBANK (RİZE)',
+        'TEB (CUMHURİYET CD.)', 'PTT MERKEZ ŞUBESİ', 'RİZE NOTERLİĞİ', 'BARO HİZMET BİNASI',
+        'MÜFTÜLÜK EK BİNA', 'ŞEHİR KÜTÜPHANESİ', 'RİZE ÇAY MÜZESİ',
+      ];
       // Register ONE unified collapsible building for ALL material primitives of a DTD_BLDG_* / CITY_BLDG_* node!
       if (!bKey && isDestructibleBlock) {
         if (logicalToKey.has(logicalName)) {
           bKey = logicalToKey.get(logicalName);
         } else {
           const cleanKey = `blk_${baseKeyName}_${nextId}`;
+          const nameIdx = Math.abs(Math.floor(tmpCenter.x * 131 + tmpCenter.z * 97 + nextId)) % REAL_RIZE_BUILDINGS.length;
           logicalToKey.set(logicalName, cleanKey);
           buildings[cleanKey] = {
             id: cleanKey,
-            label: 'MEYDAN BİNASI',
-            named: false,
+            label: REAL_RIZE_BUILDINGS[nameIdx],
+            named: true,
             cx: tmpCenter.x,
             cz: tmpCenter.z,
             hw: Math.max(0.06, tmpSize.x * 0.5),

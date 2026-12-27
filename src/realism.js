@@ -263,6 +263,203 @@ export function createWaterfrontRealism(scene) {
     root.add(pm);
   }
 
+  // 13. Realistic Destructible Downtown Rize Props & Parked Vehicles (each with authentic name announced on destruction!)
+  const destructibleProps = [];
+  const matTire = new THREE.MeshStandardMaterial({ color: '#18181b', roughness: 0.90 });
+  const matCarGlass = new THREE.MeshStandardMaterial({ color: '#1e293b', roughness: 0.14, metalness: 0.65, transparent: true, opacity: 0.85 });
+  const matHeadlight = new THREE.MeshBasicMaterial({ color: '#fef9c3' });
+  const matTaillight = new THREE.MeshBasicMaterial({ color: '#ef4444' });
+  const matScorched = new THREE.MeshStandardMaterial({ color: '#1f1d1b', roughness: 0.98, metalness: 0.12 });
+  const matConcrete = new THREE.MeshStandardMaterial({ color: '#9ca3af', roughness: 0.92 });
+  const matCone = new THREE.MeshStandardMaterial({ color: '#f97316', roughness: 0.55 });
+  const matParasol = new THREE.MeshStandardMaterial({ color: '#b91c1c', roughness: 0.82, side: THREE.DoubleSide });
+  const matParasolAlt = new THREE.MeshStandardMaterial({ color: '#f8fafc', roughness: 0.82, side: THREE.DoubleSide });
+
+  function addDestructibleProp(label, group, x, y, z, radius, maxHp = 45, kind = 'prop') {
+    group.position.set(x, y, z);
+    root.add(group);
+    destructibleProps.push({
+      label, group, x, y, z, radius, hp: maxHp, maxHp, destroyed: false, kind,
+      origPos: group.position.clone(),
+      origRot: group.rotation.clone(),
+      origMats: [],
+    });
+    const entry = destructibleProps[destructibleProps.length - 1];
+    group.traverse((c) => {
+      if (c.isMesh) entry.origMats.push({ mesh: c, mat: c.material });
+    });
+  }
+
+  function buildVehicle(color, type = 'sedan') {
+    const vg = new THREE.Group();
+    const paint = new THREE.MeshStandardMaterial({ color, roughness: 0.34, metalness: 0.42 });
+    const isVan = type === 'van' || type === 'minibus';
+    const isSuv = type === 'suv';
+    const len = isVan ? 0.088 : (isSuv ? 0.076 : 0.068);
+    const wid = isVan ? 0.036 : 0.034;
+    const hBody = isVan ? 0.022 : 0.015;
+    const hCab = isVan ? 0.018 : (isSuv ? 0.016 : 0.013);
+
+    const chassis = new THREE.Mesh(new THREE.BoxGeometry(wid, hBody, len), paint);
+    chassis.position.y = 0.008 + hBody * 0.5;
+    chassis.castShadow = true; chassis.receiveShadow = true;
+    vg.add(chassis);
+
+    const cabin = new THREE.Mesh(new THREE.BoxGeometry(wid * 0.88, hCab, len * (isVan ? 0.88 : 0.54)), paint);
+    cabin.position.set(0, 0.008 + hBody + hCab * 0.48, isVan ? 0.0 : -len * 0.04);
+    cabin.castShadow = true; vg.add(cabin);
+
+    const glass = new THREE.Mesh(new THREE.BoxGeometry(wid * 0.90, hCab * 0.62, len * (isVan ? 0.84 : 0.50)), matCarGlass);
+    glass.position.set(0, 0.008 + hBody + hCab * 0.52, isVan ? 0.0 : -len * 0.04);
+    vg.add(glass);
+
+    const wheelGeo = new THREE.CylinderGeometry(0.0065, 0.0065, 0.005, 10);
+    wheelGeo.rotateZ(Math.PI / 2);
+    for (const sx of [-1, 1]) {
+      for (const sz of [-1, 1]) {
+        const w = new THREE.Mesh(wheelGeo, matTire);
+        w.position.set(sx * (wid * 0.49), 0.0065, sz * (len * 0.30));
+        vg.add(w);
+      }
+      const hl = new THREE.Mesh(new THREE.BoxGeometry(0.006, 0.0035, 0.002), matHeadlight);
+      hl.position.set(sx * wid * 0.32, 0.014, -len * 0.505);
+      const tl = new THREE.Mesh(new THREE.BoxGeometry(0.006, 0.0035, 0.002), matTaillight);
+      tl.position.set(sx * wid * 0.32, 0.014, len * 0.505);
+      vg.add(hl, tl);
+    }
+    if (type === 'taxi') {
+      const sign = new THREE.Mesh(new THREE.BoxGeometry(0.014, 0.0045, 0.007), matHeadlight);
+      sign.position.set(0, 0.008 + hBody + hCab + 0.002, -0.003);
+      vg.add(sign);
+    }
+    return vg;
+  }
+
+  const afY = ARENA.floorY;
+  const vehicles = [
+    ['SARI TAKSİ #1 (CUMHURİYET CD.)', '#eab308', 'taxi', -5.58, afY, -14.70, 0.22],
+    ['RİZE MİNİBÜS / DOLMUŞ', '#f1f5f9', 'minibus', -4.72, afY, -14.88, -0.18],
+    ['SARI TAKSİ #2 (MEYDAN)', '#eab308', 'taxi', -4.98, afY, -15.32, 1.54],
+    ['BEYAZ TİCARİ VAN', '#e2e8f0', 'van', -5.85, afY, -14.92, 0.08],
+    ['GÜMÜŞ SEDAN (MEYDAN)', '#94a3b8', 'sedan', -4.55, afY, -14.42, 1.48],
+    ['KIRMIZI HATCHBACK', '#dc2626', 'sedan', -5.24, afY, -15.52, -1.52],
+    ['SİYAH SUV (BELEDİYE)', '#1f2937', 'suv', -4.18, afY, -15.52, 0.0],
+    ['KOYU MAVİ SEDAN', '#1d4ed8', 'sedan', -3.65, afY, -15.18, 1.25],
+    ['RİZE BELEDİYE ARACI', '#38bdf8', 'van', -3.95, afY, -14.46, -0.35],
+    ['SERVİS MİNİBÜSÜ', '#cbd5e1', 'minibus', -5.92, afY, -14.34, 1.52],
+  ];
+  for (const [label, col, tp, vx, vy, vz, rotY] of vehicles) {
+    const v = buildVehicle(col, tp);
+    v.rotation.y = rotY;
+    addDestructibleProp(label, v, vx, vy, vz, 0.055, tp === 'van' || tp === 'minibus' ? 58 : 44, 'vehicle');
+  }
+
+  // Bus Stop Shelter (`RİZE BELEDİYE OTOBÜS DURAĞI`)
+  {
+    const bs = new THREE.Group();
+    const roof = new THREE.Mesh(new THREE.BoxGeometry(0.11, 0.005, 0.046), matIron);
+    roof.position.y = 0.044; roof.castShadow = true;
+    const back = new THREE.Mesh(new THREE.BoxGeometry(0.105, 0.042, 0.003), matCarGlass);
+    back.position.set(0, 0.021, 0.020);
+    for (const sx of [-0.05, 0.05]) {
+      const p1 = new THREE.Mesh(new THREE.BoxGeometry(0.004, 0.044, 0.004), matIron);
+      p1.position.set(sx, 0.022, 0.019);
+      const p2 = p1.clone(); p2.position.z = -0.019;
+      bs.add(p1, p2);
+    }
+    const bench = new THREE.Mesh(new THREE.BoxGeometry(0.085, 0.004, 0.014), matWood);
+    bench.position.set(0, 0.012, 0.008);
+    bs.add(roof, back, bench);
+    addDestructibleProp('RİZE BELEDİYE OTOBÜS DURAĞI', bs, -4.78, afY, -15.62, 0.07, 50, 'shelter');
+  }
+
+  // ATM Booth (`ZİRAAT ATM NOKTASI`)
+  {
+    const atm = new THREE.Group();
+    const box = new THREE.Mesh(new THREE.BoxGeometry(0.036, 0.046, 0.032), new THREE.MeshStandardMaterial({ color: '#dc2626', roughness: 0.45 }));
+    box.position.y = 0.023; box.castShadow = true;
+    const screen = new THREE.Mesh(new THREE.BoxGeometry(0.016, 0.012, 0.002), new THREE.MeshBasicMaterial({ color: '#bae6fd' }));
+    screen.position.set(0, 0.026, -0.0165);
+    const roof = new THREE.Mesh(new THREE.BoxGeometry(0.042, 0.006, 0.038), matIron);
+    roof.position.y = 0.048;
+    atm.add(box, screen, roof);
+    addDestructibleProp('ZİRAAT ATM NOKTASI', atm, -4.32, afY, -15.16, 0.04, 38, 'prop');
+  }
+
+  // Outdoor Cafe Umbrella Tables outside Huzur Restoran & Çayhan Cafe
+  const cafeSpots = [
+    ['HUZUR RESTORAN ŞEMSİYESİ #1', -5.66, afY, -15.14, true],
+    ['HUZUR RESTORAN ŞEMSİYESİ #2', -5.66, afY, -15.32, false],
+    ['ÇAYHAN CAFE ŞEMSİYESİ #1', -4.22, ARENA.parkFloorY, -14.78, true],
+    ['ÇAYHAN CAFE ŞEMSİYESİ #2', -4.22, ARENA.parkFloorY, -14.94, false],
+  ];
+  for (const [label, cx, cy, cz, alt] of cafeSpots) {
+    const cg = new THREE.Group();
+    const tbl = new THREE.Mesh(new THREE.CylinderGeometry(0.014, 0.014, 0.0025, 10), matWood);
+    tbl.position.y = 0.016;
+    const stem = new THREE.Mesh(new THREE.CylinderGeometry(0.0018, 0.0022, 0.046, 6), matIron);
+    stem.position.y = 0.023;
+    const canopy = new THREE.Mesh(new THREE.ConeGeometry(0.032, 0.014, 8), alt ? matParasol : matParasolAlt);
+    canopy.position.y = 0.046; canopy.castShadow = true;
+    cg.add(tbl, stem, canopy);
+    addDestructibleProp(label, cg, cx, cy, cz, 0.035, 18, 'prop');
+  }
+
+  // Concrete Jersey Barriers & Traffic Cones
+  const barriers = [
+    ['BETON BARİYER #1', -5.12, afY, -15.66, 0.08],
+    ['BETON BARİYER #2', -4.96, afY, -15.66, 0.02],
+    ['TRAFO KABİNİ (TEDAŞ)', -5.80, afY, -14.54, 0.0],
+    ['TELEKOM DOLABI', -3.72, afY, -14.62, 0.0],
+  ];
+  barriers.forEach(([label, bx, by, bz, ry], idx) => {
+    const bg = new THREE.Group();
+    if (idx < 2) {
+      const b = new THREE.Mesh(new THREE.BoxGeometry(0.048, 0.018, 0.012), matConcrete);
+      b.position.y = 0.009; b.castShadow = true; bg.add(b);
+      const stripe = new THREE.Mesh(new THREE.BoxGeometry(0.049, 0.004, 0.0125), matCone);
+      stripe.position.y = 0.014; bg.add(stripe);
+    } else {
+      const cab = new THREE.Mesh(new THREE.BoxGeometry(0.032, 0.036, 0.022), matGalv);
+      cab.position.y = 0.018; cab.castShadow = true; bg.add(cab);
+    }
+    bg.rotation.y = ry;
+    addDestructibleProp(label, bg, bx, by, bz, 0.04, idx < 2 ? 40 : 32, 'prop');
+  });
+
+  function applyBlastToProps(hitPos, radius, damage) {
+    const destroyed = [];
+    for (const p of destructibleProps) {
+      if (p.destroyed) continue;
+      const d = Math.hypot(p.x - hitPos.x, p.z - hitPos.z);
+      if (d <= radius + p.radius) {
+        const fall = Math.max(0.25, 1 - d / (radius + p.radius));
+        p.hp -= damage * fall;
+        if (p.hp <= 0) {
+          p.destroyed = true;
+          p.group.rotation.z = (Math.random() - 0.5) * 0.45;
+          p.group.rotation.x = (Math.random() - 0.5) * 0.28;
+          p.group.position.y -= 0.004;
+          p.group.traverse((c) => {
+            if (c.isMesh) c.material = matScorched;
+          });
+          destroyed.push({ label: p.label, kind: p.kind, x: p.x, y: p.y, z: p.z });
+        }
+      }
+    }
+    return destroyed;
+  }
+
+  function resetProps() {
+    for (const p of destructibleProps) {
+      p.destroyed = false;
+      p.hp = p.maxHp;
+      p.group.position.copy(p.origPos);
+      p.group.rotation.copy(p.origRot);
+      for (const om of p.origMats) om.mesh.material = om.mat;
+    }
+  }
+
   let puddleLevel = 0.0;
   function update(dt, time, weatherKey) {
     // Wind-driven Turkish flag cloth flutter (calm breeze in day, fierce snapping in storm!)
@@ -295,5 +492,5 @@ export function createWaterfrontRealism(scene) {
     matGlassLamp.emissiveIntensity += (lampTarget - matGlassLamp.emissiveIntensity) * Math.min(1, dt * 1.5);
   }
 
-  return { root, update };
+  return { root, update, applyBlastToProps, resetProps };
 }

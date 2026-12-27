@@ -13,11 +13,11 @@ import { LOBBY, ARENA, PLAYER, MATCH, CHARACTER_OPTIONS } from './config.js';
 import { createCharacterMesh } from './character.js?v=4';
 import { createPhysicsFX } from './physics.js?v=11';
 import { createAC130 } from './ac130.js?v=8';
-import { createArena } from './arena.js?v=25';
+import { createArena } from './arena.js?v=26';
 import { createNetwork } from './network.js?v=9';
 import { sfx } from './audio.js?v=12';
 import { setGroundWetness } from './textures.js?v=4';
-import { createWaterfrontRealism } from './realism.js?v=1';
+import { createWaterfrontRealism } from './realism.js?v=2';
 import { buildIglaMesh, createFlareSalvoFX, createIglaMissileFX } from './igla.js?v=2';
 
 // ===== DOM REFS =====
@@ -962,6 +962,19 @@ const net = createNetwork({
       physics.spawnExplosion(end, wDef.blastRadius, isHeavy);
       radarPings.push({ x: end.x, z: end.z, age: 0, heavy: isHeavy });
 
+      // Damage realistic parked Rize vehicles & street props -> real-name killfeed notification + secondary blast!
+      const destroyedProps = waterfront.applyBlastToProps(end, wDef.blastRadius, wDef.damage);
+      for (const dp of destroyedProps) {
+        const icon = dp.kind === 'vehicle' ? '🚗' : (dp.kind === 'shelter' ? '🚏' : '💥');
+        const verb = dp.kind === 'vehicle' ? 'PATLADI!' : 'İMHA EDİLDİ!';
+        pushKillfeed(`${icon} <strong>${dp.label}</strong> ${verb}`);
+        if (dp.kind === 'vehicle') {
+          physics.spawnExplosion(new THREE.Vector3(dp.x, dp.y + 0.018, dp.z), 0.34, true);
+          sfx.playExplosion(1.15);
+          screenShake = Math.max(screenShake, isMyRole('gunner') ? 0.45 : 0.55);
+        }
+      }
+
       if (!isMyRole('gunner')) {
         const proximity = Math.max(0, 1 - distToEnd / (isHeavy ? 1.75 : 0.95));
         screenShake = Math.max(screenShake, proximity * (isHeavy ? 0.95 : 0.35));
@@ -1083,6 +1096,7 @@ function handlePhaseTransition(phase) {
     document.body.classList.remove('gunner-active');
     if (document.pointerLockElement) document.exitPointerLock();
     arena.setActiveArea('lobby');
+    waterfront.resetProps();
     ac130.resetOnRunway();
     const myIdx = Math.max(0, gameState.players.findIndex((p) => p.id === gameState.myId));
     const sp = LOBBY.spawns[myIdx % LOBBY.spawns.length];
@@ -2072,8 +2086,10 @@ function tryFireGunner() {
   const wDef = MATCH.weapons[activeWeapon];
   if (gameState.ammo[activeWeapon] > 0) {
     const origin = ac130.getMuzzlePosition(activeWeapon);
+    // Realistic subtle ballistic wind drift matched to current weather (stronger in rain/storm!)
+    const windKt = currentWeather === 'storm' ? 0.055 : (currentWeather === 'rain' ? 0.028 : (currentWeather === 'cloudy' ? 0.014 : 0.005));
     const tgt = gunnerAimPoint.clone().add(
-      new THREE.Vector3((Math.random() - 0.5) * wDef.spread * 2, 0, (Math.random() - 0.5) * wDef.spread * 2)
+      new THREE.Vector3(windKt + (Math.random() - 0.5) * wDef.spread * 2, 0, (Math.random() - 0.5) * wDef.spread * 2)
     );
     net.sendGunnerShot(activeWeapon, { x: origin.x, y: origin.y, z: origin.z }, { x: tgt.x, y: tgt.y, z: tgt.z });
     matchStats.shots++;

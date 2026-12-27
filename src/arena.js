@@ -756,8 +756,10 @@ export function createArena(scene, physics) {
 
     const zone = interiorZones.find((z) => z.id === bKey);
     if (zone) {
-      if (!entry._matCloned && !Array.isArray(mesh.material) && mesh.material) {
-        mesh.material = mesh.material.clone();
+      if (!entry._matCloned && mesh.material) {
+        mesh.material = Array.isArray(mesh.material)
+          ? mesh.material.map((mt) => (mt ? mt.clone() : mt))
+          : mesh.material.clone();
         entry.origSharedMat = mesh.material;
         entry._matCloned = true;
       }
@@ -772,8 +774,13 @@ export function createArena(scene, physics) {
   }
 
   function ensureUniqueMaterial(e) {
-    if (e._matCloned || Array.isArray(e.mesh.material) || !e.mesh.material) return;
-    e.mesh.material = e.mesh.material.clone();
+    if (e._matCloned || !e.mesh.material) return;
+    if (Array.isArray(e.mesh.material)) {
+      e.origSubColors = e.mesh.material.map((mt) => (mt?.color ? mt.color.clone() : null));
+      e.mesh.material = e.mesh.material.map((mt) => (mt ? mt.clone() : mt));
+    } else {
+      e.mesh.material = e.mesh.material.clone();
+    }
     e._matCloned = true;
   }
 
@@ -859,10 +866,13 @@ export function createArena(scene, physics) {
       zone._near = near;
       for (const e of zone.meshes) {
         if (!e.intact) continue;
-        const m = Array.isArray(e.mesh.material) ? e.mesh.material[0] : e.mesh.material;
-        if (!m) continue;
-        if (near) { m.transparent = true; m.opacity = 0.16; m.depthWrite = false; }
-        else { m.transparent = false; m.opacity = 1.0; m.depthWrite = true; }
+        const mats = Array.isArray(e.mesh.material) ? e.mesh.material : [e.mesh.material];
+        for (let mi = 0; mi < mats.length; mi++) {
+          const m = mats[mi];
+          if (!m) continue;
+          if (near) { m.transparent = true; m.opacity = 0.16; m.depthWrite = false; }
+          else { m.transparent = false; m.opacity = 1.0; m.depthWrite = true; }
+        }
       }
     }
   }
@@ -1290,8 +1300,21 @@ export function createArena(scene, physics) {
         e.mesh.material = e.origSharedMat;
         e._matCloned = false;
       }
-      const mat = Array.isArray(e.mesh.material) ? e.mesh.material[0] : e.mesh.material;
-      if (mat && !mat.userData?._isThermal) { if (mat.color) mat.color.copy(e.origColor); mat.transparent = false; mat.opacity = 1.0; mat.depthWrite = true; }
+      if (Array.isArray(e.mesh.material)) {
+        for (let mi = 0; mi < e.mesh.material.length; mi++) {
+          const mat = e.mesh.material[mi];
+          if (mat && !mat.userData?._isThermal) {
+            if (mat.color) {
+              const oc = e.origSubColors?.[mi] || (mi === 0 ? e.origColor : null);
+              if (oc) mat.color.copy(oc);
+            }
+            mat.transparent = false; mat.opacity = 1.0; mat.depthWrite = true;
+          }
+        }
+      } else {
+        const mat = e.mesh.material;
+        if (mat && !mat.userData?._isThermal) { if (mat.color) mat.color.copy(e.origColor); mat.transparent = false; mat.opacity = 1.0; mat.depthWrite = true; }
+      }
     }
     for (const b of Object.values(buildings)) {
       b.hp = b.maxHp; b.collapsing = false; b.collapsed = false; b.collapseProgress = 0; b.rubbleSpawned = 0;

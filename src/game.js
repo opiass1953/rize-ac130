@@ -278,8 +278,29 @@ if (backpackSelect) {
 // ===== RENDERER, SCENE, SKY, OCEAN =====
 const SHORE_BOUNDS = { minX: -65, maxX: 345, minZ: -260, maxZ: 60 };
 
-const renderer = new THREE.WebGLRenderer({ antialias: true, powerPreference: 'high-performance' });
-renderer.setPixelRatio(Math.min(window.devicePixelRatio, 1.25));
+const renderer = new THREE.WebGLRenderer({
+  antialias: true,
+  powerPreference: 'high-performance',
+  failIfMajorPerformanceCaveat: false,
+});
+// Detect hardware GPU vs CPU/software WebGL fallback (SwiftShader / llvmpipe / Basic Render Driver)
+const gpuInfo = (() => {
+  try {
+    const gl = renderer.getContext();
+    const dbg = gl.getExtension('WEBGL_debug_renderer_info');
+    const name = String(dbg ? gl.getParameter(dbg.UNMASKED_RENDERER_WEBGL) : gl.getParameter(gl.RENDERER) || 'Bilinmiyor');
+    const isCpu = /swiftshader|llvmpipe|software|basic render driver|subzero/i.test(name);
+    return { name, isCpu };
+  } catch {
+    return { name: 'WebGL', isCpu: false };
+  }
+})();
+const _backendEl = document.getElementById('render-backend-info');
+if (_backendEl) {
+  _backendEl.textContent = `Render: ${gpuInfo.isCpu ? 'CPU (GPU bulunamadı)' : 'GPU'} · ${gpuInfo.name.slice(0, 48)}`;
+}
+console.info(`[Renderer] ${gpuInfo.isCpu ? 'CPU fallback' : 'GPU'}:`, gpuInfo.name);
+renderer.setPixelRatio(gpuInfo.isCpu ? 0.85 : Math.min(window.devicePixelRatio, 1.25));
 renderer.setSize(window.innerWidth, window.innerHeight);
 renderer.outputColorSpace = THREE.SRGBColorSpace;
 renderer.toneMapping = THREE.ACESFilmicToneMapping;
@@ -992,12 +1013,9 @@ const net = createNetwork({
         }
       }
 
-      // Damage realistic parked Rize vehicles & street props -> real-name killfeed notification + secondary blast!
+      // Damage realistic parked Rize vehicles & street props -> secondary blast (no vehicle killfeed spam!)
       const destroyedProps = waterfront.applyBlastToProps(end, wDef.blastRadius, wDef.damage);
       for (const dp of destroyedProps) {
-        const icon = dp.kind === 'vehicle' ? '🚗' : (dp.kind === 'shelter' ? '🚏' : '💥');
-        const verb = dp.kind === 'vehicle' ? 'PATLADI!' : 'İMHA EDİLDİ!';
-        pushKillfeed(`${icon} <strong>${dp.label}</strong> ${verb}`);
         if (dp.kind === 'vehicle') {
           physics.spawnExplosion(new THREE.Vector3(dp.x, dp.y + 0.018, dp.z), 0.34, true);
           sfx.playExplosion(1.15);
@@ -1612,10 +1630,10 @@ function saveUserPrefs() {
 }
 function applyGraphicsPrefs() {
   const q = userPrefs.quality;
-  const pr = q === 'low' ? 0.85 : (q === 'medium' ? Math.min(window.devicePixelRatio, 1.05) : Math.min(window.devicePixelRatio, 1.35));
+  const pr = gpuInfo.isCpu ? 0.80 : (q === 'low' ? 0.85 : (q === 'medium' ? Math.min(window.devicePixelRatio, 1.05) : Math.min(window.devicePixelRatio, 1.35)));
   renderer.setPixelRatio(pr);
-  bloomPass.enabled = Boolean(userPrefs.bloom) && q !== 'low';
-  if (skyMat?.uniforms?.uQuality) skyMat.uniforms.uQuality.value = q === 'high' ? 1.0 : 0.0;
+  bloomPass.enabled = !gpuInfo.isCpu && Boolean(userPrefs.bloom) && q !== 'low';
+  if (skyMat?.uniforms?.uQuality) skyMat.uniforms.uQuality.value = (!gpuInfo.isCpu && q === 'high') ? 1.0 : 0.0;
   if (fpsCounterEl) fpsCounterEl.classList.toggle('hidden', !userPrefs.showFps);
 }
 function syncAllSettingsUI() {

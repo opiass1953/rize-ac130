@@ -2774,14 +2774,21 @@ function animate() {
     }
   }
 
-  // Adaptive crisp shadow frustum: razor-sharp 2.6m close shadows on ground/lobby, wider 4.8m for aerial AC-130!
-  const desiredSH = (phase === 'ACTIVE_COMBAT' && isGunnerNow) ? 4.8 : (phase === 'HIDE_AND_TAKEOFF' && isGunnerNow ? 6.5 : 2.6);
+  // Adaptive crisp shadow frustum + skip expensive 2048x2048 shadow pass during high-altitude gunner transit!
+  const isGunnerTransit = isGunnerNow && phase === 'HIDE_AND_TAKEOFF';
+  const wantShadow = !isGunnerTransit;
+  if (sunLight.castShadow !== wantShadow) sunLight.castShadow = wantShadow;
+  const desiredSH = (phase === 'ACTIVE_COMBAT' && isGunnerNow) ? 4.8 : (isGunnerTransit ? 3.6 : 2.6);
   if (Math.abs(sunLight.shadow.camera.right - desiredSH) > 0.1) {
     sunLight.shadow.camera.left = -desiredSH;
     sunLight.shadow.camera.right = desiredSH;
     sunLight.shadow.camera.top = desiredSH;
     sunLight.shadow.camera.bottom = -desiredSH;
     sunLight.shadow.camera.updateProjectionMatrix();
+  }
+  if (skyMat?.uniforms?.uQuality) {
+    const targetSkyQ = isGunnerTransit ? 0.0 : (userPrefs.quality === 'high' ? 1.0 : 0.0);
+    if (skyMat.uniforms.uQuality.value !== targetSkyQ) skyMat.uniforms.uQuality.value = targetSkyQ;
   }
   skyMesh.position.copy(camera.position);
   sunLight.target.position.copy(tmpFocus);
@@ -2814,9 +2821,12 @@ function animate() {
     drawRadar(dt);
   }
 
-  // Update real-time planar mirror reflection on the Black Sea every 2nd frame (skipped in thermal FLIR!)
+  // Update real-time planar mirror reflection on the Black Sea every 2nd frame (skipped in thermal FLIR & ALL gunner aerial phases!)
   reflFrame++;
-  if (!thermalMgr.isActive() && !(isGunnerNow && phase === 'ACTIVE_COMBAT') && camera.position.y > WATER_Y + 0.02 && (reflFrame % 2 === 0)) {
+  const isGunnerAerial = isGunnerNow && (phase === 'ACTIVE_COMBAT' || phase === 'HIDE_AND_TAKEOFF');
+  const wantRefl = !thermalMgr.isActive() && !isGunnerAerial && camera.position.y > WATER_Y + 0.02;
+  oceanMat.uniforms.uHasReflMap.value = wantRefl ? 1.0 : 0.0;
+  if (wantRefl && (reflFrame % 2 === 0)) {
     reflCamera.fov = camera.fov;
     reflCamera.aspect = camera.aspect;
     reflCamera.near = camera.near;

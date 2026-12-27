@@ -510,25 +510,25 @@ export function createOceanMaterial(skyUniforms, shoreBounds) {
           }
         }
 
-        // Physical Beer-Lambert deep sapphire -> shallow Karadeniz turquoise
-        vec3 deepCol = mix(vec3(0.006, 0.048, 0.095), vec3(0.006, 0.022, 0.048), dusk);
-        vec3 midCol = mix(vec3(0.015, 0.145, 0.215), vec3(0.015, 0.062, 0.105), dusk);
-        vec3 shallowCol = mix(vec3(0.048, 0.36, 0.37), vec3(0.07, 0.20, 0.22), dusk);
-        deepCol = mix(deepCol, vec3(0.022, 0.038, 0.048), uOvercast * 0.85);
-        midCol = mix(midCol, vec3(0.048, 0.075, 0.088), uOvercast * 0.85);
-        shallowCol = mix(shallowCol, vec3(0.095, 0.145, 0.155), uOvercast * 0.80);
-        deepCol = mix(deepCol, vec3(0.002, 0.008, 0.022), uNight);
-        midCol = mix(midCol, vec3(0.006, 0.020, 0.042), uNight);
-        shallowCol = mix(shallowCol, vec3(0.012, 0.042, 0.062), uNight);
+        // Physical Beer-Lambert deep Karadeniz (rich moody dark navy-slate -> subtle coastal teal)
+        vec3 deepCol = mix(vec3(0.002, 0.020, 0.046), vec3(0.003, 0.011, 0.026), dusk);
+        vec3 midCol = mix(vec3(0.006, 0.062, 0.106), vec3(0.007, 0.029, 0.056), dusk);
+        vec3 shallowCol = mix(vec3(0.018, 0.148, 0.168), vec3(0.028, 0.088, 0.102), dusk);
+        deepCol = mix(deepCol, vec3(0.012, 0.022, 0.030), uOvercast * 0.85);
+        midCol = mix(midCol, vec3(0.026, 0.044, 0.054), uOvercast * 0.85);
+        shallowCol = mix(shallowCol, vec3(0.052, 0.082, 0.092), uOvercast * 0.80);
+        deepCol = mix(deepCol, vec3(0.001, 0.005, 0.014), uNight);
+        midCol = mix(midCol, vec3(0.003, 0.012, 0.028), uNight);
+        shallowCol = mix(shallowCol, vec3(0.008, 0.026, 0.040), uNight);
 
-        float shallowBand = smoothstep(0.08, 0.72, shoreWide);
-        vec3 waterBody = mix(deepCol, midCol, 0.30 + 0.42 * vCrest);
-        waterBody = mix(waterBody, shallowCol, shallowBand * 0.82);
+        float shallowBand = smoothstep(0.10, 0.74, shoreWide);
+        vec3 waterBody = mix(deepCol, midCol, 0.24 + 0.36 * vCrest);
+        waterBody = mix(waterBody, shallowCol, shallowBand * 0.65);
 
-        // Subsurface scattering glow peeking through crests when backlit by the sun
+        // Subtle deep subsurface emerald-indigo glow peeking through backlit wave crests
         float sssFactor = pow(max(0.0, dot(V, -L + N * 0.45)), 3.2) * (0.28 + 0.72 * vCrest);
-        vec3 sssCol = mix(vec3(0.04, 0.46, 0.42), vec3(0.32, 0.30, 0.18), dusk);
-        waterBody += sssCol * sssFactor * 0.52 * (1.0 - uOvercast * 0.75) * (1.0 - uNight * 0.85);
+        vec3 sssCol = mix(vec3(0.02, 0.24, 0.26), vec3(0.20, 0.18, 0.12), dusk);
+        waterBody += sssCol * sssFactor * 0.30 * (1.0 - uOvercast * 0.75) * (1.0 - uNight * 0.85);
 
         // Reflect the real Rayleigh/Mie sky + drifting volumetric clouds
         vec3 reflSky = computeAtmosphere(R, L, uOvercast, uNight);
@@ -563,9 +563,9 @@ export function createOceanMaterial(skyUniforms, shoreBounds) {
           }
         }
 
-        // Vivid crisp mirror Fresnel reflection (shows green hills & clouds clearly on the Black Sea!)
-        float reflStr = clamp(0.22 + fresnel * 0.78, 0.0, 0.92);
-        vec3 col = mix(waterBody, reflSky * 0.96, reflStr);
+        // Balanced crisp Fresnel reflection (rich dark water body + clear hill/cloud mirror!)
+        float reflStr = clamp(0.15 + fresnel * 0.68, 0.0, 0.84);
+        vec3 col = mix(waterBody, reflSky * 0.78, reflStr);
 
         // Dual-lobe solar specular sparkle (broad sheen + sharp diamond glints)
         vec3 H = normalize(L + V);

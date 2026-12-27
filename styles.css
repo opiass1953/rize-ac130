@@ -20,6 +20,10 @@ body.gunner-active, body.gunner-active * { cursor: none !important; }
 body.settings-open, body.settings-open * { cursor: auto !important; }
 
 #canvas-container { position: fixed; inset: 0; }
+#canvas-container::after {
+  content: ""; position: fixed; inset: 0; pointer-events: none; z-index: 2;
+  background: radial-gradient(circle at center, transparent 58%, rgba(4, 10, 18, 0.28) 100%);
+}
 canvas { display: block; width: 100%; height: 100%; }
 
 /* Suppression Vignette (near-miss shell shock darkening!) */

@@ -519,6 +519,103 @@ const lobbyMotes = new THREE.Points(
 lobbyMotes.userData._thermalSkip = true;
 scene.add(lobbyMotes);
 
+// ===== WOW ATMOSPHERE: GLIDING BLACK SEA SEAGULLS, TEA TOWER STEAM & HARBOR BEACONS =====
+let lobbyCamBlend = 1.0;
+const _lastEntryCamPos = new THREE.Vector3();
+
+// 1. Articulated flapping Black Sea seagulls circling over Çay Bardağı & harbor
+const seagullGroup = new THREE.Group();
+seagullGroup.userData._thermalSkip = true;
+scene.add(seagullGroup);
+const gullBodyMat = new THREE.MeshStandardMaterial({ color: '#f8fafc', roughness: 0.65 });
+const gullWingMat = new THREE.MeshStandardMaterial({ color: '#e2e8f0', roughness: 0.68, side: THREE.DoubleSide });
+const gullTipMat = new THREE.MeshStandardMaterial({ color: '#334155', roughness: 0.72, side: THREE.DoubleSide });
+const gulls = [];
+for (let i = 0; i < 9; i++) {
+  const g = new THREE.Group();
+  const body = new THREE.Mesh(new THREE.CapsuleGeometry(0.006, 0.022, 4, 6), gullBodyMat);
+  body.rotation.x = Math.PI / 2;
+  g.add(body);
+  const wL = new THREE.Group();
+  const wLIn = new THREE.Mesh(new THREE.PlaneGeometry(0.036, 0.011), gullWingMat);
+  wLIn.rotation.x = -Math.PI / 2; wLIn.position.x = -0.018;
+  const wLTip = new THREE.Mesh(new THREE.PlaneGeometry(0.018, 0.007), gullTipMat);
+  wLTip.rotation.x = -Math.PI / 2; wLTip.position.set(-0.043, -0.001, 0.002); wLTip.rotation.z = 0.22;
+  wL.add(wLIn, wLTip);
+  const wR = new THREE.Group();
+  const wRIn = new THREE.Mesh(new THREE.PlaneGeometry(0.036, 0.011), gullWingMat);
+  wRIn.rotation.x = -Math.PI / 2; wRIn.position.x = 0.018;
+  const wRTip = new THREE.Mesh(new THREE.PlaneGeometry(0.018, 0.007), gullTipMat);
+  wRTip.rotation.x = -Math.PI / 2; wRTip.position.set(0.043, -0.001, 0.002); wRTip.rotation.z = -0.22;
+  wR.add(wRIn, wRTip);
+  g.add(wL, wR);
+  const sc = 0.85 + Math.random() * 0.55;
+  g.scale.setScalar(sc);
+  seagullGroup.add(g);
+  gulls.push({
+    group: g, wL, wR,
+    angle: (i / 9) * Math.PI * 2 + Math.random() * 0.4,
+    radius: 0.72 + Math.random() * 1.45,
+    height: LOBBY.floorY + 0.58 + Math.random() * 0.55,
+    speed: 0.20 + Math.random() * 0.14,
+    flapPhase: Math.random() * Math.PI * 2,
+    flapSpeed: 3.4 + Math.random() * 2.2,
+  });
+}
+
+// 2. Soft rising steam wisps curling out of the giant Rize Çay Bardağı tower rim
+const teaSteamTex = (() => {
+  const c = document.createElement('canvas'); c.width = 96; c.height = 96;
+  const ctx = c.getContext('2d');
+  const gr = ctx.createRadialGradient(48, 48, 4, 48, 48, 44);
+  gr.addColorStop(0.0, 'rgba(255, 250, 240, 0.36)');
+  gr.addColorStop(0.55, 'rgba(235, 242, 248, 0.16)');
+  gr.addColorStop(1.0, 'rgba(235, 242, 248, 0.0)');
+  ctx.fillStyle = gr;
+  ctx.fillRect(0, 0, 96, 96);
+  const tex = new THREE.CanvasTexture(c);
+  tex.colorSpace = THREE.SRGBColorSpace;
+  return tex;
+})();
+const teaSteamGroup = new THREE.Group();
+teaSteamGroup.userData._thermalSkip = true;
+scene.add(teaSteamGroup);
+const teaWisps = [];
+for (let i = 0; i < 16; i++) {
+  const sp = new THREE.Sprite(new THREE.SpriteMaterial({
+    map: teaSteamTex, transparent: true, opacity: 0.0, depthWrite: false,
+  }));
+  teaSteamGroup.add(sp);
+  teaWisps.push({
+    sp,
+    age: (i / 16) * 5.2,
+    life: 5.2,
+    driftX: (Math.random() - 0.5) * 0.05,
+    driftZ: (Math.random() - 0.5) * 0.05,
+    phase: Math.random() * Math.PI * 2,
+  });
+}
+
+// 3. Soft pulsing waterfront halo ring around Hamsi ve Adam pedestal
+const statueHaloGeo = new THREE.RingGeometry(0.062, 0.072, 48);
+statueHaloGeo.rotateX(-Math.PI / 2);
+const statueHaloMat = new THREE.MeshBasicMaterial({
+  color: '#67e8f9', transparent: true, opacity: 0.28, depthWrite: false, side: THREE.DoubleSide,
+});
+const statueHalo = new THREE.Mesh(statueHaloGeo, statueHaloMat);
+statueHalo.position.set(LOBBY.center.x, LOBBY.floorY + 0.0025, LOBBY.center.z);
+statueHalo.userData._thermalSkip = true;
+scene.add(statueHalo);
+
+// 4. Distant coastal harbor navigation beacons (pulse beautifully at sunset/storm/night!)
+const beaconRed = new THREE.Mesh(new THREE.SphereGeometry(0.045, 10, 8), new THREE.MeshBasicMaterial({ color: '#ff3b30' }));
+beaconRed.position.set(-10.5, 0.16, -24.5);
+const beaconGreen = new THREE.Mesh(new THREE.SphereGeometry(0.045, 10, 8), new THREE.MeshBasicMaterial({ color: '#34d399' }));
+beaconGreen.position.set(-2.2, 0.16, -22.5);
+beaconRed.userData._thermalSkip = true;
+beaconGreen.userData._thermalSkip = true;
+scene.add(beaconRed, beaconGreen);
+
 // Gunner 3D blast-radius ground ring indicator (razor-thin even in NARO zoom!)
 const blastRingGeo = new THREE.RingGeometry(0.985, 1.0, 64);
 blastRingGeo.rotateX(-Math.PI / 2);
@@ -1365,6 +1462,8 @@ enterLobbyBtn.addEventListener('click', () => {
   const srv = serverInput.value.trim();
   if (srv) net.connect(myProfile.nick, myProfile.appearance, srv);
   else net.updateProfile(myProfile.nick, myProfile.appearance);
+  _lastEntryCamPos.copy(camera.position);
+  lobbyCamBlend = 0.0;
   inEntryScreen = false;
   entryModal.classList.add('hidden');
   lobbyHud.classList.remove('hidden');
@@ -2189,11 +2288,20 @@ function animate() {
     const floorHere = arena.getFloorY(myPos.x, myPos.z, area);
     _camTarget.set(myPos.x, myPos.y + PLAYER.height * 0.78, myPos.z);
     if (camPitch < 0) _camTarget.y += Math.sin(-camPitch) * 0.35;
-    camera.position.set(
-      _camTarget.x + Math.sin(camYaw) * Math.cos(camPitch) * dist,
-      Math.max(floorHere + 0.015, _camTarget.y + Math.sin(camPitch) * dist),
-      _camTarget.z + Math.cos(camYaw) * Math.cos(camPitch) * dist
-    );
+    const desiredX = _camTarget.x + Math.sin(camYaw) * Math.cos(camPitch) * dist;
+    const desiredY = Math.max(floorHere + 0.015, _camTarget.y + Math.sin(camPitch) * dist);
+    const desiredZ = _camTarget.z + Math.cos(camYaw) * Math.cos(camPitch) * dist;
+    if (lobbyCamBlend < 1.0) {
+      lobbyCamBlend = Math.min(1.0, lobbyCamBlend + dt * 1.45);
+      const ease = 1 - Math.pow(1 - lobbyCamBlend, 3);
+      camera.position.set(
+        THREE.MathUtils.lerp(_lastEntryCamPos.x, desiredX, ease),
+        THREE.MathUtils.lerp(_lastEntryCamPos.y, desiredY, ease),
+        THREE.MathUtils.lerp(_lastEntryCamPos.z, desiredZ, ease)
+      );
+    } else {
+      camera.position.set(desiredX, desiredY, desiredZ);
+    }
     camera.lookAt(_camTarget);
     tmpFocus.set(myPos.x, 0, myPos.z);
   } else {
@@ -2337,6 +2445,55 @@ function animate() {
       if (mp[i * 3 + 1] > LOBBY.floorY + 0.25) mp[i * 3 + 1] = LOBBY.floorY + 0.01;
     }
     lobbyMoteGeo.attributes.position.needsUpdate = true;
+  }
+
+  // Animate gliding Black Sea seagulls, rising Çay Bardağı tea steam, statue halo & harbor beacons
+  const showWowFX = !thermalMgr.isActive();
+  seagullGroup.visible = showWowFX && phase !== 'ACTIVE_COMBAT';
+  if (seagullGroup.visible) {
+    for (const g of gulls) {
+      g.angle += dt * g.speed;
+      g.flapPhase += dt * g.flapSpeed;
+      const gx = LOBBY.center.x + Math.cos(g.angle) * g.radius;
+      const gz = LOBBY.center.z + Math.sin(g.angle) * g.radius - 0.55;
+      const gy = g.height + Math.sin(orbitPreviewTime * 0.7 + g.flapPhase * 0.3) * 0.05;
+      g.group.position.set(gx, gy, gz);
+      g.group.rotation.y = -g.angle;
+      g.group.rotation.z = 0.22; // gentle bank into the sea circle
+      const flap = Math.sin(g.flapPhase) * (Math.sin(orbitPreviewTime * 0.4 + g.angle) > 0.15 ? 0.52 : 0.10);
+      g.wL.rotation.z = flap;
+      g.wR.rotation.z = -flap;
+    }
+  }
+  teaSteamGroup.visible = showWowFX;
+  if (teaSteamGroup.visible) {
+    for (const w of teaWisps) {
+      w.age += dt;
+      if (w.age >= w.life) w.age -= w.life;
+      const t = w.age / w.life;
+      const rx = LOBBY.teaTower.x + Math.sin(orbitPreviewTime * 0.55 + w.phase) * (0.04 + t * 0.14) + w.driftX * t;
+      const rz = LOBBY.teaTower.z + Math.cos(orbitPreviewTime * 0.42 + w.phase) * (0.04 + t * 0.14) + w.driftZ * t;
+      const ry = LOBBY.floorY + 0.56 + t * 0.58;
+      w.sp.position.set(rx, ry, rz);
+      const sz = 0.10 + t * 0.34;
+      w.sp.scale.set(sz, sz, 1);
+      w.sp.material.opacity = Math.sin(t * Math.PI) * 0.26;
+    }
+  }
+  statueHalo.visible = showWowFX;
+  if (statueHalo.visible) {
+    const pulse = 0.5 + 0.5 * Math.sin(orbitPreviewTime * 2.1);
+    statueHaloMat.opacity = 0.14 + pulse * 0.22;
+    const hs = 1.0 + pulse * 0.08;
+    statueHalo.scale.set(hs, hs, 1);
+  }
+  beaconRed.visible = showWowFX;
+  beaconGreen.visible = showWowFX;
+  if (showWowFX) {
+    const bPulseR = Math.sin(orbitPreviewTime * 2.8) > 0.35;
+    const bPulseG = Math.sin(orbitPreviewTime * 2.8 + Math.PI) > 0.35;
+    beaconRed.scale.setScalar(bPulseR ? 1.55 : 0.65);
+    beaconGreen.scale.setScalar(bPulseG ? 1.55 : 0.65);
   }
 
   // Spectator follow camera when eliminated as Survivor during ACTIVE_COMBAT

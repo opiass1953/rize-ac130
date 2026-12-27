@@ -15,8 +15,9 @@ import { createPhysicsFX } from './physics.js?v=11';
 import { createAC130 } from './ac130.js?v=8';
 import { createArena } from './arena.js?v=25';
 import { createNetwork } from './network.js?v=9';
-import { sfx } from './audio.js?v=11';
+import { sfx } from './audio.js?v=12';
 import { setGroundWetness } from './textures.js?v=4';
+import { createWaterfrontRealism } from './realism.js?v=1';
 import { buildIglaMesh, createFlareSalvoFX, createIglaMissileFX } from './igla.js?v=2';
 
 // ===== DOM REFS =====
@@ -113,6 +114,17 @@ const spectateBannerEl = document.getElementById('spectate-banner');
 const spectateNameEl = document.getElementById('spectate-name');
 const acHullRowEl = document.getElementById('ac-hull-row');
 const flirCoordsEl = document.getElementById('flir-coords');
+const flirElvEl = document.getElementById('flir-elv');
+const flirGridEl = document.getElementById('flir-grid');
+const flirTofEl = document.getElementById('flir-tof');
+const flirWindEl = document.getElementById('flir-wind');
+const flirZuluEl = document.getElementById('flir-zulu');
+const flirSubsysEl = document.getElementById('flir-subsys');
+const heatBarFill = document.getElementById('heat-bar-fill');
+const tabScoreboardEl = document.getElementById('tab-scoreboard');
+const tabSbMetaEl = document.getElementById('tab-sb-meta');
+const tabSbRowsEl = document.getElementById('tab-sb-rows');
+const tabSbStatsEl = document.getElementById('tab-sb-stats');
 const lobbyClockEl = document.getElementById('lobby-clock');
 const lobbyConnDot = document.getElementById('lobby-conn-dot');
 const fpsCounterEl = document.getElementById('fps-counter');
@@ -366,6 +378,7 @@ let reflFrame = 0;
 // ===== GAME SUBSYSTEMS =====
 const physics = createPhysicsFX(scene);
 const arena = createArena(scene, physics);
+const waterfront = createWaterfrontRealism(scene);
 const ac130 = createAC130(scene);
 
 const playerMeshes = new Map();
@@ -530,6 +543,10 @@ let landingDip = 0;
 let strafeRoll = 0;
 let fpsAccum = 0, fpsFrames = 0;
 let lobbyClockTimer = 0;
+let barrelHeat = 0; // 0..1 for 30mm autocannon realistic thermal build-up
+let lrfActive = false;
+let seagullCallTimer = 14 + Math.random() * 14;
+const matchStats = { distM: 0, shots: 0, hits: 0, doors: 0, collapses: 0 };
 
 // ===== REALISTIC WATERFRONT PROPS & COASTAL SEAGULLS (ZERO fake steam/fantasy motes!) =====
 let lobbyCamBlend = 1.0;
@@ -996,6 +1013,7 @@ const net = createNetwork({
           }
         }
         if (hits.length > 0 && isMyRole('gunner')) {
+          matchStats.hits += hits.length;
           if (hitmarkerTimer <= 0) hitmarkerKill = false;
           hitmarkerTimer = Math.max(hitmarkerTimer, 0.28);
         }
@@ -1012,6 +1030,7 @@ const net = createNetwork({
     if (data.destroyedIds?.length || data.collapsedBuildings?.length) {
       arena.destroyByIds(data.destroyedIds, pos, wDef.impulse, data.collapsedBuildings || []);
       if (data.collapsedBuildings?.length) {
+        matchStats.collapses += data.collapsedBuildings.length;
         sfx.playBuildingCollapse();
         sfx.playExplosion(1.65);
         screenShake = Math.max(screenShake, 0.95);
@@ -1073,8 +1092,12 @@ function handlePhaseTransition(phase) {
     transitCamIdx = 0; manualTransitCam = false; gunnerZoomLevel = 0; activeWeapon = '30mm';
     gunnerAimOffset.set(0, 0);
     killStreak = 0; lastKillAt = 0; streakTimer = 0; spectateIdx = 0;
+    barrelHeat = 0; lrfActive = false;
+    matchStats.distM = 0; matchStats.shots = 0; matchStats.hits = 0; matchStats.doors = 0; matchStats.collapses = 0;
     if (streakBannerEl) streakBannerEl.classList.add('hidden');
     if (spectateBannerEl) spectateBannerEl.classList.add('hidden');
+    if (tabScoreboardEl) tabScoreboardEl.classList.add('hidden');
+    sfx.playRadioSquelch();
     suppression = 0;
     roleBanner.classList.add('hidden');
     roundEndModal.classList.add('hidden');
@@ -1327,6 +1350,35 @@ function updateHUD() {
     const lonSec = Math.max(0, Math.min(59, Math.round(16 + (gunnerAimPoint.x + 5.05) * 1.4)));
     flirCoordsEl.textContent = `41°01'${String(latSec).padStart(2, '0')}"N 40°31'${String(lonSec).padStart(2, '0')}"E`;
   }
+  if (flirElvEl) {
+    const hDiff = Math.max(0.1, ac130.root.position.y - gunnerAimPoint.y);
+    const hzDist = Math.max(0.1, Math.hypot(ac130.root.position.x - gunnerAimPoint.x, ac130.root.position.z - gunnerAimPoint.z));
+    const elvDeg = -(Math.atan2(hDiff, hzDist) * 180 / Math.PI);
+    flirElvEl.textContent = `ELV ${elvDeg.toFixed(1)}°`;
+  }
+  if (flirGridEl || flirTofEl) {
+    const col = ['A', 'B', 'C', 'D'][Math.max(0, Math.min(3, Math.floor((gunnerAimPoint.x - ARENA.bounds.minX) / Math.max(0.1, ARENA.bounds.maxX - ARENA.bounds.minX) * 4)))];
+    const row = Math.max(1, Math.min(4, Math.floor((gunnerAimPoint.z - ARENA.bounds.minZ) / Math.max(0.1, ARENA.bounds.maxZ - ARENA.bounds.minZ) * 4) + 1));
+    const d3d = ac130.root.position.distanceTo(gunnerAimPoint);
+    const tof = (d3d / MATCH.weapons[activeWeapon].projectileSpeed).toFixed(1);
+    if (flirGridEl) flirGridEl.innerHTML = `SEC ${col}${row}${lrfActive ? ' LRF' : ''} · <span id="flir-tof">TOF ${tof}s</span>`;
+  }
+  if (flirWindEl) {
+    const kt = currentWeather === 'storm' ? 24 : (currentWeather === 'rain' ? 14 : (currentWeather === 'cloudy' ? 9 : 5));
+    const nowUtc = new Date();
+    const zulu = `${String(nowUtc.getUTCHours()).padStart(2, '0')}:${String(nowUtc.getUTCMinutes()).padStart(2, '0')}Z`;
+    flirWindEl.textContent = `WND ${String(kt).padStart(2, '0')}KT · ${zulu}`;
+  }
+  if (flirSubsysEl) {
+    const hp = gameState.ac130Hp ?? 3;
+    const hCls = hp <= 1 ? 'crit' : (hp === 2 ? 'warn' : 'ok');
+    const eCls = hp <= 1 ? 'warn' : 'ok';
+    const oCls = thermalCooldown > 0 ? 'warn' : 'ok';
+    flirSubsysEl.innerHTML = `<span class="${hCls}">HYD</span> <span class="${eCls}">ENG</span> <span class="${oCls}">OPT</span>`;
+  }
+  if (heatBarFill) {
+    heatBarFill.style.width = `${Math.round(barrelHeat * 100)}%`;
+  }
   if (lobbyConnDot) lobbyConnDot.classList.toggle('online', Boolean(gameState.online));
 
   if (thermalBarFill) {
@@ -1543,8 +1595,9 @@ const stabPanels = {
   audio: document.getElementById('stab-audio'),
   game: document.getElementById('stab-game'),
   graphics: document.getElementById('stab-graphics'),
+  keys: document.getElementById('stab-keys'),
 };
-const stabTitles = { audio: 'Ses Ayarları', game: 'Oyun Ayarları', graphics: 'Grafik Ayarları' };
+const stabTitles = { audio: 'Ses Ayarları', game: 'Oyun Ayarları', graphics: 'Grafik Ayarları', keys: 'Kontroller' };
 stabTabs.forEach((btn) => {
   btn.addEventListener('click', () => {
     const id = btn.dataset.stab;
@@ -1814,6 +1867,25 @@ window.addEventListener('keydown', (e) => {
     setSettingsOpen(false);
     return;
   }
+  if (k === 'tab') {
+    e.preventDefault();
+    if (tabScoreboardEl) {
+      tabScoreboardEl.classList.remove('hidden');
+      if (tabSbMetaEl) tabSbMetaEl.textContent = `TUR ${Math.max(1, gameState.roundNum || 1)} · ${gameState.online ? 'ÇEVRİMİÇİ' : 'YEREL'}`;
+      if (tabSbRowsEl) {
+        tabSbRowsEl.innerHTML = gameState.players.map((p) => {
+          const cls = p.role === 'gunner' ? 'gunner' : (p.alive ? 'alive' : 'dead');
+          const st = p.role === 'gunner' ? `AC-130 · ${p.kills || 0} Leş` : (p.alive ? `${p.hp ?? 100} HP` : 'ELENDİ');
+          return `<div class="sb-row ${cls}"><span>${p.nick}${p.id === gameState.myId ? ' (Sen)' : ''}</span><strong>${st}</strong></div>`;
+        }).join('');
+      }
+      if (tabSbStatsEl) {
+        const acc = matchStats.shots > 0 ? Math.round((matchStats.hits / matchStats.shots) * 100) : 0;
+        tabSbStatsEl.innerHTML = `<span>Mesafe: <strong>${Math.round(matchStats.distM)}m</strong></span><span>Atış: <strong>${matchStats.shots}</strong></span><span>İsabet: <strong>%${acc}</strong></span><span>Çöken: <strong>${matchStats.collapses}</strong></span>`;
+      }
+    }
+    return;
+  }
   if (settingsOpen) return;
   sfx.unlock();
   keys.add(k);
@@ -1854,6 +1926,7 @@ window.addEventListener('keydown', (e) => {
     else if (k === '2') { activeWeapon = '105mm'; updateHUD(); sfx.playClick(); }
     else if (k === 'f') { if ((gameState.flareCooldown || 0) <= 0) net.sendFlareDeploy(); }
     else if (k === 'r') { gunnerAimOffset.set(0, 0); sfx.playClick(); }
+    else if (k === 'l') { lrfActive = !lrfActive; sfx.playRadioSquelch(); updateHUD(); }
     else if (k === 't') {
       if (thermalCooldown > 0) return;
       thermalMode = thermalMode === 'whitehot' ? 'color' : 'whitehot';
@@ -1865,7 +1938,11 @@ window.addEventListener('keydown', (e) => {
     else if (k === 'q') { spectateIdx--; sfx.playClick(); }
   }
 });
-window.addEventListener('keyup', (e) => keys.delete(e.key.toLowerCase()));
+window.addEventListener('keyup', (e) => {
+  const k = e.key.toLowerCase();
+  keys.delete(k);
+  if (k === 'tab' && tabScoreboardEl) tabScoreboardEl.classList.add('hidden');
+});
 window.addEventListener('blur', () => { keys.clear(); firingHeld = false; draggingCam = false; updatePointerLockHint(); });
 renderer.domElement.addEventListener('contextmenu', (e) => e.preventDefault());
 
@@ -1991,6 +2068,7 @@ function isGunnerNowPhase() { return isMyRole('gunner'); }
 
 function tryFireGunner() {
   if (gameState.phase !== 'ACTIVE_COMBAT' || !isMyRole('gunner') || weaponCooldown > 0) return;
+  if (activeWeapon === '30mm' && barrelHeat >= 0.98) return;
   const wDef = MATCH.weapons[activeWeapon];
   if (gameState.ammo[activeWeapon] > 0) {
     const origin = ac130.getMuzzlePosition(activeWeapon);
@@ -1998,6 +2076,11 @@ function tryFireGunner() {
       new THREE.Vector3((Math.random() - 0.5) * wDef.spread * 2, 0, (Math.random() - 0.5) * wDef.spread * 2)
     );
     net.sendGunnerShot(activeWeapon, { x: origin.x, y: origin.y, z: origin.z }, { x: tgt.x, y: tgt.y, z: tgt.z });
+    matchStats.shots++;
+    if (activeWeapon === '30mm') {
+      barrelHeat = Math.min(1.0, barrelHeat + 0.055);
+      sfx.playBrassShellClink();
+    }
     weaponCooldown = wDef.cooldown;
   }
 }
@@ -2192,11 +2275,18 @@ function animate() {
       else stamina = Math.min(1, stamina + dt * 0.18);
       if (stamina < 0.28 && !isGunnerNow && phase === 'ACTIVE_COMBAT') sfx.playBreath(1 - stamina / 0.28);
       moveSpeed = myProne ? PLAYER.proneSpeed : (crouch ? PLAYER.crouchSpeed : (wantsSprint ? PLAYER.sprintSpeed : PLAYER.walkSpeed));
-      myPos.addScaledVector(moveVec, moveSpeed * dt);
+      const stepDist = moveSpeed * dt;
+      myPos.addScaledVector(moveVec, stepDist);
+      if (phase !== 'LOBBY') matchStats.distM += stepDist * 100;
       myYaw = Math.atan2(-moveVec.x, -moveVec.z);
       if (myGrounded && !myProne) {
         stepAccum += dt * (wantsSprint ? 3.2 : (crouch ? 1.5 : 2.2));
-        if (stepAccum >= 1.0) { stepAccum = 0; sfx.playFootstep(wantsSprint, crouch); }
+        if (stepAccum >= 1.0) {
+          stepAccum = 0;
+          const bHere = phase === 'LOBBY' ? null : arena.getBuildingAt(myPos);
+          const surf = phase === 'LOBBY' ? 'granite' : (bHere?.id === 'mosque' ? 'carpet' : (bHere ? 'marble' : 'asphalt'));
+          sfx.playFootstep(wantsSprint, crouch, surf);
+        }
       }
     } else {
       stamina = Math.min(1, stamina + dt * 0.28);
@@ -2559,6 +2649,17 @@ function animate() {
         compassAcMarkerEl.style.left = `${pct.toFixed(1)}%`;
         compassAcMarkerEl.style.opacity = phase === 'ACTIVE_COMBAT' ? '1' : '0.35';
       }
+    }
+  }
+
+  // Smooth 30mm barrel cooling + authentic waterfront props/windsock/buoys/puddles update
+  if (barrelHeat > 0) barrelHeat = Math.max(0, barrelHeat - dt * (firingHeld && activeWeapon === '30mm' ? 0.02 : 0.24));
+  waterfront.update(dt, orbitPreviewTime, currentWeather);
+  if (phase === 'LOBBY' && (currentWeather === 'day' || currentWeather === 'sunset') && !inEntryScreen) {
+    seagullCallTimer -= dt;
+    if (seagullCallTimer <= 0) {
+      seagullCallTimer = 18 + Math.random() * 18;
+      sfx.playSeagullCall();
     }
   }
 

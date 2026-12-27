@@ -5,7 +5,7 @@
   <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no, viewport-fit=cover" />
   <title>Rize AC-130 Avı</title>
   <link rel="icon" type="image/svg+xml" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect width='32' height='32' rx='8' fill='%230b131c'/%3E%3Cpath d='M10 8h12l-2 16a2 2 0 0 1-2 2h-4a2 2 0 0 1-2-2L10 8z' fill='%23b91c1c' stroke='%23e2f5ee' stroke-width='2'/%3E%3C/svg%3E" />
-  <link rel="stylesheet" href="./styles.css?v=25" />
+  <link rel="stylesheet" href="./styles.css?v=26" />
   <script type="importmap">
     {
       "imports": {
@@ -63,6 +63,7 @@
         <button type="button" class="settings-tab active" data-stab="audio">🔊 Ses</button>
         <button type="button" class="settings-tab" data-stab="game">🎮 Oyun</button>
         <button type="button" class="settings-tab" data-stab="graphics">🖥️ Grafik</button>
+        <button type="button" class="settings-tab" data-stab="keys">⌨️ Kontroller</button>
       </div>
 
       <div id="stab-audio" class="settings-body">
@@ -153,6 +154,25 @@
           <input id="opt-fps" type="checkbox" />
           <span>FPS sayacını göster</span>
         </label>
+      </div>
+
+      <div id="stab-keys" class="settings-body hidden">
+        <div class="keys-grid">
+          <div><kbd>WASD</kbd><span>Yürü / Hareket</span></div>
+          <div><kbd>Shift</kbd><span>Depar</span></div>
+          <div><kbd>Space</kbd><span>Zıpla / Kalk</span></div>
+          <div><kbd>C</kbd> / <kbd>Z</kbd><span>Eğil / Yat</span></div>
+          <div><kbd>Q</kbd> / <kbd>V</kbd><span>Sola / Sağa Yaslan</span></div>
+          <div><kbd>E</kbd><span>Kapı / İgla Al</span></div>
+          <div><kbd>1</kbd> / <kbd>2</kbd><span>Silah / Envanter</span></div>
+          <div><kbd>T</kbd><span>FLIR Termal (Gunner)</span></div>
+          <div><kbd>L</kbd><span>Lazer Mesafe Ölçer</span></div>
+          <div><kbd>F</kbd><span>Flare Salvo</span></div>
+          <div><kbd>R</kbd><span>Nişanı Merkezle</span></div>
+          <div><kbd>Tab</kbd><span>Canlı Skor Tablosu</span></div>
+          <div><kbd>O</kbd><span>Ayarlar</span></div>
+          <div><kbd>ESC</kbd><span>Fare Kilidi / Kapat</span></div>
+        </div>
       </div>
 
       <div class="settings-footer">
@@ -418,12 +438,19 @@
 
       <div class="flir-tr">
         <div><span id="flir-hdg">155</span> &nbsp;&nbsp;&nbsp; 7651</div>
-        <div><span id="flir-agl">5089</span> AGL</div>
+        <div><span id="flir-agl">5089</span> AGL · <span id="flir-elv">ELV -28°</span></div>
         <div id="flir-coords" class="flir-coords">41°01'19"N 40°31'16"E</div>
+        <div id="flir-grid" class="flir-coords">SEC B2 · <span id="flir-tof">TOF 0.8s</span></div>
+        <div id="flir-wind" class="flir-coords">WND 06KT · <span id="flir-zulu">00:00Z</span></div>
         <div id="flir-range">RNG 1.0km</div>
+        <div class="flir-subsys" id="flir-subsys"><span class="ok">HYD</span> <span class="ok">ENG</span> <span class="ok">OPT</span></div>
         <div class="flir-mode-row">
           <span id="gunner-vision">FLIR</span>
           <span class="flir-bat"><i id="thermal-bar-fill"></i></span>
+        </div>
+        <div class="flir-mode-row">
+          <span>ISI</span>
+          <span class="flir-bat heat"><i id="heat-bar-fill"></i></span>
         </div>
         <div>TGT: <strong id="gunner-alive">5</strong></div>
       </div>
@@ -479,6 +506,16 @@
     </div>
   </div>
 
+  <!-- CANLI SKOR TABLOSU (TAB tuşu) -->
+  <div id="tab-scoreboard" class="tab-scoreboard glass hidden">
+    <div class="tab-sb-head">
+      <span>RİZE AC-130 AVI · CANLI SKOR</span>
+      <span id="tab-sb-meta">TUR 1</span>
+    </div>
+    <div id="tab-sb-rows" class="scoreboard"></div>
+    <div id="tab-sb-stats" class="tab-sb-stats"></div>
+  </div>
+
   <!-- İZLEYİCİ KAMERASI BARI (Elenen saklananlar için) -->
   <div id="spectate-banner" class="spectate-banner glass hidden">
     <span>İZLENİYOR: <strong id="spectate-name">—</strong></span>
@@ -524,6 +561,6 @@
     </div>
   </div>
 
-  <script type="module" src="./src/game.js?v=66"></script>
+  <script type="module" src="./src/game.js?v=67"></script>
 </body>
 </html>

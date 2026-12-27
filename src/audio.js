@@ -681,22 +681,24 @@ class SoundEngine {
     s.start(t, Math.random(), 0.035);
   }
 
-  // Subtle realistic granite/asphalt footstep synced to survivor stride
-  playFootstep(sprint = false, crouch = false) {
+  // Subtle realistic granite/marble/carpet/asphalt/grass footstep synced to survivor stride
+  playFootstep(sprint = false, crouch = false, surface = 'granite') {
     if (!this.ctx || this.muted || !this.pinkBuf) return;
     const t = this.ctx.currentTime;
     const s = this.ctx.createBufferSource();
     s.buffer = this.pinkBuf;
     const bp = this.ctx.createBiquadFilter();
     bp.type = 'bandpass';
-    bp.frequency.value = 340 + Math.random() * 140;
-    bp.Q.value = 1.4;
+    const baseFreq = surface === 'carpet' ? 190 : (surface === 'grass' ? 260 : (surface === 'marble' ? 520 : (surface === 'asphalt' ? 390 : 340)));
+    bp.frequency.value = baseFreq + Math.random() * 120;
+    bp.Q.value = surface === 'marble' ? 2.1 : (surface === 'carpet' ? 0.9 : 1.4);
     const g = this.ctx.createGain();
-    const vol = crouch ? 0.025 : (sprint ? 0.085 : 0.052);
+    const surfMul = surface === 'carpet' ? 0.55 : (surface === 'marble' ? 1.15 : 1.0);
+    const vol = (crouch ? 0.025 : (sprint ? 0.085 : 0.052)) * surfMul;
     g.gain.setValueAtTime(vol, t);
-    g.gain.exponentialRampToValueAtTime(0.001, t + 0.055);
+    g.gain.exponentialRampToValueAtTime(0.001, t + (surface === 'carpet' ? 0.048 : 0.058));
     s.connect(bp); bp.connect(g); g.connect(this.bus('sfx'));
-    s.start(t, Math.random() * 1.5, 0.065);
+    s.start(t, Math.random() * 1.5, 0.068);
   }
 
   // Deep rolling structural building collapse rumble
@@ -878,6 +880,55 @@ class SoundEngine {
     g.gain.exponentialRampToValueAtTime(0.001, now + 0.46);
     s.connect(bp); bp.connect(g); g.connect(this.bus('sfx'));
     s.start(now, Math.random() * 1.2, 0.48);
+  }
+
+  // Tiny spent 30mm brass casing metallic scatter right after firing
+  playBrassShellClink() {
+    if (!this.ctx || this.muted || !this.whiteBuf) return;
+    const t = this.ctx.currentTime + 0.09 + Math.random() * 0.08;
+    const s = this.ctx.createBufferSource();
+    s.buffer = this.whiteBuf;
+    const bp = this.ctx.createBiquadFilter();
+    bp.type = 'bandpass'; bp.frequency.value = 4600 + Math.random() * 1200; bp.Q.value = 5.5;
+    const g = this.ctx.createGain();
+    g.gain.setValueAtTime(0.001, t);
+    g.gain.linearRampToValueAtTime(0.032, t + 0.004);
+    g.gain.exponentialRampToValueAtTime(0.0008, t + 0.042);
+    s.connect(bp); bp.connect(g); g.connect(this.bus('weapons'));
+    s.start(t, Math.random() * 0.5, 0.05);
+  }
+
+  // Authentic crisp VHF military radio squelch click
+  playRadioSquelch() {
+    if (!this.ctx || this.muted || !this.whiteBuf) return;
+    const t = this.ctx.currentTime;
+    const s = this.ctx.createBufferSource();
+    s.buffer = this.whiteBuf;
+    const bp = this.ctx.createBiquadFilter();
+    bp.type = 'bandpass'; bp.frequency.value = 2100; bp.Q.value = 1.8;
+    const g = this.ctx.createGain();
+    g.gain.setValueAtTime(0.042, t);
+    g.gain.exponentialRampToValueAtTime(0.001, t + 0.055);
+    s.connect(bp); bp.connect(g); g.connect(this.bus('sfx'));
+    s.start(t, Math.random() * 0.5, 0.062);
+  }
+
+  // Rare, subtle distant Karadeniz seagull cry in calm daytime harbor
+  playSeagullCall() {
+    if (!this.ctx || this.muted || !this.pinkBuf) return;
+    const t = this.ctx.currentTime;
+    const o = this.ctx.createOscillator();
+    o.type = 'sine';
+    o.frequency.setValueAtTime(1480 + Math.random() * 180, t);
+    o.frequency.exponentialRampToValueAtTime(1120, t + 0.24);
+    const bp = this.ctx.createBiquadFilter();
+    bp.type = 'bandpass'; bp.frequency.value = 1350; bp.Q.value = 4.0;
+    const g = this.ctx.createGain();
+    g.gain.setValueAtTime(0.0008, t);
+    g.gain.linearRampToValueAtTime(0.018, t + 0.045);
+    g.gain.exponentialRampToValueAtTime(0.0008, t + 0.28);
+    o.connect(bp); bp.connect(g); g.connect(this.bus('ambience'));
+    o.start(t); o.stop(t + 0.30);
   }
 }
 

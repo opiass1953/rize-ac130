@@ -722,3 +722,64 @@ body.is-mobile #pointer-lock-hint {
   letter-spacing: 0.12em;
   box-shadow: 0 0 16px rgba(63, 184, 141, 0.22);
 }
+
+/* ===== v67 REALISM UPGRADE: COMPASS, FPS, RAIN DROPLETS, MULTI-TAB SETTINGS ===== */
+.settings-select {
+  width: 100%; padding: 7px 10px; border-radius: 8px;
+  border: 1px solid var(--border); background: rgba(15, 23, 35, 0.92);
+  color: var(--text); font-size: 0.82rem; cursor: pointer;
+}
+.conn-dot {
+  display: inline-block; width: 7px; height: 7px; border-radius: 50%;
+  background: #f59e0b; margin-right: 6px; vertical-align: middle;
+  box-shadow: 0 0 6px rgba(245, 158, 11, 0.7);
+}
+.conn-dot.online { background: #34d399; box-shadow: 0 0 6px rgba(52, 211, 153, 0.8); }
+.lobby-clock {
+  margin-left: 8px; padding-left: 8px; border-left: 1px solid rgba(255,255,255,0.18);
+  font-variant-numeric: tabular-nums; color: #cbd5e1; font-size: 0.74rem;
+}
+.fps-counter {
+  position: fixed; top: 10px; left: 12px; z-index: 65; pointer-events: none;
+  padding: 3px 8px; border-radius: 6px;
+  background: rgba(6, 12, 18, 0.72); border: 1px solid rgba(255,255,255,0.14);
+  font-family: "Consolas", monospace; font-size: 0.72rem; font-weight: 700;
+  color: #4ade80; font-variant-numeric: tabular-nums;
+}
+.fps-counter.warn { color: #fbbf24; }
+.fps-counter.low { color: #f87171; }
+.compass-bar {
+  position: fixed; top: 72px; left: 50%; transform: translateX(-50%);
+  width: min(320px, 68vw); height: 26px; border-radius: 999px;
+  z-index: 22; pointer-events: none; overflow: hidden;
+  display: flex; align-items: center; justify-content: center;
+  border-color: rgba(255,255,255,0.20);
+}
+.compass-track {
+  display: flex; align-items: center; gap: 18px;
+  font-family: "Consolas", monospace; font-size: 0.70rem; font-weight: 700;
+  color: rgba(226, 232, 240, 0.82); letter-spacing: 0.08em;
+}
+.compass-marker {
+  position: absolute; top: 1px; left: 50%; transform: translateX(-50%);
+  font-size: 0.62rem; color: #fb923c;
+  text-shadow: 0 0 6px rgba(251, 146, 60, 0.9);
+}
+.compass-deg {
+  position: absolute; right: 10px; font-family: "Consolas", monospace;
+  font-size: 0.66rem; color: #7ef0c4; font-variant-numeric: tabular-nums;
+}
+#rain-droplets-overlay {
+  position: fixed; inset: 0; pointer-events: none; z-index: 23;
+  opacity: 0; transition: opacity 0.55s ease;
+  background-image:
+    radial-gradient(2px 4px at 14% 22%, rgba(210,232,248,0.42), transparent),
+    radial-gradient(1.5px 3.5px at 28% 76%, rgba(210,232,248,0.34), transparent),
+    radial-gradient(2px 5px at 78% 18%, rgba(210,232,248,0.38), transparent),
+    radial-gradient(1.5px 4px at 86% 64%, rgba(210,232,248,0.36), transparent),
+    radial-gradient(2px 3.5px at 8% 58%, rgba(210,232,248,0.32), transparent),
+    radial-gradient(1.5px 4px at 92% 36%, rgba(210,232,248,0.34), transparent),
+    radial-gradient(circle at center, transparent 62%, rgba(16, 26, 38, 0.24) 100%);
+}
+.flir-coords { font-size: 0.72rem; opacity: 0.78; letter-spacing: 0.05em; }
+.ammo-low { color: #f87171 !important; animation: dangerPulse 0.45s ease-in-out infinite alternate; }

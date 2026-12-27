@@ -1,6 +1,6 @@
 import * as THREE from 'three';
 import { ARENA, LOBBY, PLAYER } from './config.js';
-import { applyEnhancedGroundMaterials } from './textures.js?v=3';
+import { applyEnhancedGroundMaterials } from './textures.js?v=4';
 
 /**
  * 100% REAL BLENDER BUILDINGS + TRUE GROUND RAYCAST + SOLID WALL COLLISIONS + INTERACTIVE DOORS!

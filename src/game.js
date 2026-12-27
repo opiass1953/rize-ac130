@@ -16,6 +16,7 @@ import { createAC130 } from './ac130.js?v=8';
 import { createArena } from './arena.js?v=25';
 import { createNetwork } from './network.js?v=9';
 import { sfx } from './audio.js?v=11';
+import { setGroundWetness } from './textures.js?v=4';
 import { buildIglaMesh, createFlareSalvoFX, createIglaMissileFX } from './igla.js?v=2';
 
 // ===== DOM REFS =====
@@ -111,6 +112,30 @@ const streakBannerEl = document.getElementById('streak-banner');
 const spectateBannerEl = document.getElementById('spectate-banner');
 const spectateNameEl = document.getElementById('spectate-name');
 const acHullRowEl = document.getElementById('ac-hull-row');
+const flirCoordsEl = document.getElementById('flir-coords');
+const lobbyClockEl = document.getElementById('lobby-clock');
+const lobbyConnDot = document.getElementById('lobby-conn-dot');
+const fpsCounterEl = document.getElementById('fps-counter');
+const compassBarEl = document.getElementById('compass-bar');
+const compassTrackEl = document.getElementById('compass-track');
+const compassAcMarkerEl = document.getElementById('compass-ac-marker');
+const compassDegEl = document.getElementById('compass-deg');
+const rainDropletsEl = document.getElementById('rain-droplets-overlay');
+const settingsHeadingEl = document.getElementById('settings-heading');
+const optSensEl = document.getElementById('opt-sens');
+const optSensVal = document.getElementById('opt-sens-val');
+const optTsensEl = document.getElementById('opt-tsens');
+const optTsensVal = document.getElementById('opt-tsens-val');
+const optFovEl = document.getElementById('opt-fov');
+const optFovVal = document.getElementById('opt-fov-val');
+const optInvertYEl = document.getElementById('opt-inverty');
+const optHeadBobEl = document.getElementById('opt-headbob');
+const optCompassEl = document.getElementById('opt-compass');
+const optQualityEl = document.getElementById('opt-quality');
+const optQualityVal = document.getElementById('opt-quality-val');
+const optBloomEl = document.getElementById('opt-bloom');
+const optDropletsEl = document.getElementById('opt-droplets');
+const optFpsEl = document.getElementById('opt-fps');
 const pointerLockHint = document.getElementById('pointer-lock-hint');
 const mobileControlsEl = document.getElementById('mobile-controls');
 const mobileSurvActions = document.getElementById('mobile-surv-actions');
@@ -501,53 +526,24 @@ let killStreak = 0;
 let lastKillAt = 0;
 let streakTimer = 0;
 let spectateIdx = 0;
+let landingDip = 0;
+let strafeRoll = 0;
+let fpsAccum = 0, fpsFrames = 0;
+let lobbyClockTimer = 0;
 
-// Subtle golden coastal dust motes drifting across Çay Bardağı Lobby terrace!
-const lobbyMoteCount = 44;
-const lobbyMotePos = new Float32Array(lobbyMoteCount * 3);
-for (let i = 0; i < lobbyMoteCount; i++) {
-  lobbyMotePos[i * 3 + 0] = LOBBY.center.x + (Math.random() - 0.5) * 0.90;
-  lobbyMotePos[i * 3 + 1] = LOBBY.floorY + 0.01 + Math.random() * 0.24;
-  lobbyMotePos[i * 3 + 2] = LOBBY.center.z + (Math.random() - 0.5) * 0.65;
-}
-const lobbyMoteGeo = new THREE.BufferGeometry();
-lobbyMoteGeo.setAttribute('position', new THREE.BufferAttribute(lobbyMotePos, 3));
-const lobbyMoteTex = (() => {
-  const c = document.createElement('canvas'); c.width = 64; c.height = 64;
-  const ctx = c.getContext('2d');
-  const gr = ctx.createRadialGradient(32, 32, 2, 32, 32, 30);
-  gr.addColorStop(0.0, 'rgba(255, 244, 210, 0.95)');
-  gr.addColorStop(0.45, 'rgba(255, 224, 155, 0.45)');
-  gr.addColorStop(1.0, 'rgba(255, 220, 140, 0.0)');
-  ctx.fillStyle = gr; ctx.fillRect(0, 0, 64, 64);
-  const tex = new THREE.CanvasTexture(c);
-  tex.colorSpace = THREE.SRGBColorSpace;
-  return tex;
-})();
-const lobbyMotes = new THREE.Points(
-  lobbyMoteGeo,
-  new THREE.PointsMaterial({
-    color: '#ffe8b8', size: 0.014, map: lobbyMoteTex,
-    transparent: true, opacity: 0.62, depthWrite: false,
-    blending: THREE.AdditiveBlending,
-  })
-);
-lobbyMotes.userData._thermalSkip = true;
-scene.add(lobbyMotes);
-
-// ===== WOW ATMOSPHERE: GLIDING BLACK SEA SEAGULLS, TEA TOWER STEAM & HARBOR BEACONS =====
+// ===== REALISTIC WATERFRONT PROPS & COASTAL SEAGULLS (ZERO fake steam/fantasy motes!) =====
 let lobbyCamBlend = 1.0;
 const _lastEntryCamPos = new THREE.Vector3();
 
-// 1. Articulated flapping Black Sea seagulls circling over Çay Bardağı & harbor
+// 1. Articulated gliding Black Sea seagulls circling naturally above the harbor
 const seagullGroup = new THREE.Group();
 seagullGroup.userData._thermalSkip = true;
 scene.add(seagullGroup);
-const gullBodyMat = new THREE.MeshStandardMaterial({ color: '#f8fafc', roughness: 0.65 });
-const gullWingMat = new THREE.MeshStandardMaterial({ color: '#e2e8f0', roughness: 0.68, side: THREE.DoubleSide });
-const gullTipMat = new THREE.MeshStandardMaterial({ color: '#334155', roughness: 0.72, side: THREE.DoubleSide });
+const gullBodyMat = new THREE.MeshStandardMaterial({ color: '#f1f5f9', roughness: 0.72 });
+const gullWingMat = new THREE.MeshStandardMaterial({ color: '#e2e8f0', roughness: 0.74, side: THREE.DoubleSide });
+const gullTipMat = new THREE.MeshStandardMaterial({ color: '#334155', roughness: 0.76, side: THREE.DoubleSide });
 const gulls = [];
-for (let i = 0; i < 9; i++) {
+for (let i = 0; i < 8; i++) {
   const g = new THREE.Group();
   const body = new THREE.Mesh(new THREE.CapsuleGeometry(0.006, 0.022, 4, 6), gullBodyMat);
   body.rotation.x = Math.PI / 2;
@@ -565,68 +561,39 @@ for (let i = 0; i < 9; i++) {
   wRTip.rotation.x = -Math.PI / 2; wRTip.position.set(0.043, -0.001, 0.002); wRTip.rotation.z = -0.22;
   wR.add(wRIn, wRTip);
   g.add(wL, wR);
-  const sc = 0.85 + Math.random() * 0.55;
+  const sc = 0.85 + Math.random() * 0.5;
   g.scale.setScalar(sc);
   seagullGroup.add(g);
   gulls.push({
     group: g, wL, wR,
-    angle: (i / 9) * Math.PI * 2 + Math.random() * 0.4,
-    radius: 0.72 + Math.random() * 1.45,
-    height: LOBBY.floorY + 0.58 + Math.random() * 0.55,
-    speed: 0.20 + Math.random() * 0.14,
+    angle: (i / 8) * Math.PI * 2 + Math.random() * 0.4,
+    radius: 0.78 + Math.random() * 1.4,
+    height: LOBBY.floorY + 0.62 + Math.random() * 0.52,
+    speed: 0.19 + Math.random() * 0.13,
     flapPhase: Math.random() * Math.PI * 2,
-    flapSpeed: 3.4 + Math.random() * 2.2,
+    flapSpeed: 3.3 + Math.random() * 2.0,
   });
 }
 
-// 2. Soft rising steam wisps curling out of the giant Rize Çay Bardağı tower rim
-const teaSteamTex = (() => {
-  const c = document.createElement('canvas'); c.width = 96; c.height = 96;
-  const ctx = c.getContext('2d');
-  const gr = ctx.createRadialGradient(48, 48, 4, 48, 48, 44);
-  gr.addColorStop(0.0, 'rgba(255, 250, 240, 0.36)');
-  gr.addColorStop(0.55, 'rgba(235, 242, 248, 0.16)');
-  gr.addColorStop(1.0, 'rgba(235, 242, 248, 0.0)');
-  ctx.fillStyle = gr;
-  ctx.fillRect(0, 0, 96, 96);
-  const tex = new THREE.CanvasTexture(c);
-  tex.colorSpace = THREE.SRGBColorSpace;
-  return tex;
-})();
-const teaSteamGroup = new THREE.Group();
-teaSteamGroup.userData._thermalSkip = true;
-scene.add(teaSteamGroup);
-const teaWisps = [];
-for (let i = 0; i < 16; i++) {
-  const sp = new THREE.Sprite(new THREE.SpriteMaterial({
-    map: teaSteamTex, transparent: true, opacity: 0.0, depthWrite: false,
-  }));
-  teaSteamGroup.add(sp);
-  teaWisps.push({
-    sp,
-    age: (i / 16) * 5.2,
-    life: 5.2,
-    driftX: (Math.random() - 0.5) * 0.05,
-    driftZ: (Math.random() - 0.5) * 0.05,
-    phase: Math.random() * Math.PI * 2,
-  });
+// 2. Authentic cast-iron maritime mooring bollards along the Rize Çay Bardağı terrace edge
+const bollardMat = new THREE.MeshStandardMaterial({ color: '#272b30', roughness: 0.62, metalness: 0.68 });
+for (const bx of [-4.28, -4.02, -3.78, -3.52]) {
+  const bGroup = new THREE.Group();
+  const base = new THREE.Mesh(new THREE.CylinderGeometry(0.011, 0.013, 0.004, 12), bollardMat);
+  base.position.y = 0.002;
+  const post = new THREE.Mesh(new THREE.CylinderGeometry(0.006, 0.0075, 0.019, 10), bollardMat);
+  post.position.y = 0.012; post.castShadow = true;
+  const cap = new THREE.Mesh(new THREE.CylinderGeometry(0.009, 0.007, 0.004, 10), bollardMat);
+  cap.position.y = 0.022;
+  bGroup.add(base, post, cap);
+  bGroup.position.set(bx, LOBBY.floorY, -20.08);
+  scene.add(bGroup);
 }
 
-// 3. Soft pulsing waterfront halo ring around Hamsi ve Adam pedestal
-const statueHaloGeo = new THREE.RingGeometry(0.062, 0.072, 48);
-statueHaloGeo.rotateX(-Math.PI / 2);
-const statueHaloMat = new THREE.MeshBasicMaterial({
-  color: '#67e8f9', transparent: true, opacity: 0.28, depthWrite: false, side: THREE.DoubleSide,
-});
-const statueHalo = new THREE.Mesh(statueHaloGeo, statueHaloMat);
-statueHalo.position.set(LOBBY.center.x, LOBBY.floorY + 0.0025, LOBBY.center.z);
-statueHalo.userData._thermalSkip = true;
-scene.add(statueHalo);
-
-// 4. Distant coastal harbor navigation beacons (pulse beautifully at sunset/storm/night!)
-const beaconRed = new THREE.Mesh(new THREE.SphereGeometry(0.045, 10, 8), new THREE.MeshBasicMaterial({ color: '#ff3b30' }));
+// 3. Distant coastal harbor navigation beacons (red/green maritime channel lights)
+const beaconRed = new THREE.Mesh(new THREE.SphereGeometry(0.042, 10, 8), new THREE.MeshBasicMaterial({ color: '#ff3b30' }));
 beaconRed.position.set(-10.5, 0.16, -24.5);
-const beaconGreen = new THREE.Mesh(new THREE.SphereGeometry(0.045, 10, 8), new THREE.MeshBasicMaterial({ color: '#34d399' }));
+const beaconGreen = new THREE.Mesh(new THREE.SphereGeometry(0.042, 10, 8), new THREE.MeshBasicMaterial({ color: '#34d399' }));
 beaconGreen.position.set(-2.2, 0.16, -22.5);
 beaconRed.userData._thermalSkip = true;
 beaconGreen.userData._thermalSkip = true;
@@ -1252,6 +1219,7 @@ function applyWeather(key) {
   hemiLight.intensity = wp.hemiIntensity;
   scene.environmentIntensity = wp.envIntensity;
   bloomPass.strength = wp.bloomStrength;
+  setGroundWetness(key === 'storm' ? 1.0 : (key === 'rain' ? 0.78 : (key === 'fog' ? 0.22 : 0.0)));
   renderer.toneMappingExposure = wp.exposure;
 
   if (!thermalMgr.isActive()) {
@@ -1327,6 +1295,8 @@ function updateHUD() {
 
   ammo30El.textContent = gameState.ammo['30mm'];
   ammo105El.textContent = gameState.ammo['105mm'];
+  ammo30El.classList.toggle('ammo-low', gameState.ammo['30mm'] <= 20);
+  ammo105El.classList.toggle('ammo-low', gameState.ammo['105mm'] <= 3);
   updateInventoryUI();
   if (flareHudBtn && flareStatusEl) {
     const fcd = gameState.flareCooldown || 0;
@@ -1352,6 +1322,12 @@ function updateHUD() {
   flirHdgEl.textContent = String(((Math.round(THREE.MathUtils.radToDeg(ac130.getOrbitAngle())) % 360) + 360) % 360).padStart(3, '0');
   if (flirAglEl) flirAglEl.textContent = String(Math.round(ac130.root.position.y * 988));
   if (flirRangeEl) flirRangeEl.textContent = `RNG ${(ac130.root.position.distanceTo(gunnerAimPoint) * 0.1).toFixed(2)}km`;
+  if (flirCoordsEl) {
+    const latSec = Math.max(0, Math.min(59, Math.round(19 + (gunnerAimPoint.z + 14.8) * 1.4)));
+    const lonSec = Math.max(0, Math.min(59, Math.round(16 + (gunnerAimPoint.x + 5.05) * 1.4)));
+    flirCoordsEl.textContent = `41°01'${String(latSec).padStart(2, '0')}"N 40°31'${String(lonSec).padStart(2, '0')}"E`;
+  }
+  if (lobbyConnDot) lobbyConnDot.classList.toggle('online', Boolean(gameState.online));
 
   if (thermalBarFill) {
     if (thermalCooldown > 0) {
@@ -1517,6 +1493,81 @@ startMatchBtn.addEventListener('click', () => {
   net.startMatch();
 });
 let settingsOpen = false;
+const GAME_PREFS_KEY = 'rize_game_settings_v1';
+const DEFAULT_GAME_PREFS = {
+  sens: 1.0,
+  tsens: 1.0,
+  fov: 58,
+  invertY: false,
+  headBob: true,
+  compass: true,
+  quality: 'high',
+  bloom: true,
+  droplets: true,
+  showFps: false,
+};
+const userPrefs = { ...DEFAULT_GAME_PREFS };
+try {
+  const sp = JSON.parse(localStorage.getItem(GAME_PREFS_KEY) || 'null');
+  if (sp && typeof sp === 'object') Object.assign(userPrefs, sp);
+} catch {}
+function saveUserPrefs() {
+  try { localStorage.setItem(GAME_PREFS_KEY, JSON.stringify(userPrefs)); } catch {}
+}
+function applyGraphicsPrefs() {
+  const q = userPrefs.quality;
+  const pr = q === 'low' ? 0.85 : (q === 'medium' ? Math.min(window.devicePixelRatio, 1.05) : Math.min(window.devicePixelRatio, 1.35));
+  renderer.setPixelRatio(pr);
+  bloomPass.enabled = Boolean(userPrefs.bloom) && q !== 'low';
+  if (skyMat?.uniforms?.uQuality) skyMat.uniforms.uQuality.value = q === 'high' ? 1.0 : 0.0;
+  if (fpsCounterEl) fpsCounterEl.classList.toggle('hidden', !userPrefs.showFps);
+}
+function syncAllSettingsUI() {
+  syncAudioSettingsUI();
+  if (optSensEl) { optSensEl.value = String(Math.round(userPrefs.sens * 100)); if (optSensVal) optSensVal.textContent = `%${Math.round(userPrefs.sens * 100)}`; }
+  if (optTsensEl) { optTsensEl.value = String(Math.round(userPrefs.tsens * 100)); if (optTsensVal) optTsensVal.textContent = `%${Math.round(userPrefs.tsens * 100)}`; }
+  if (optFovEl) { optFovEl.value = String(userPrefs.fov); if (optFovVal) optFovVal.textContent = `${userPrefs.fov}°`; }
+  if (optInvertYEl) optInvertYEl.checked = Boolean(userPrefs.invertY);
+  if (optHeadBobEl) optHeadBobEl.checked = Boolean(userPrefs.headBob);
+  if (optCompassEl) optCompassEl.checked = Boolean(userPrefs.compass);
+  if (optQualityEl) {
+    optQualityEl.value = userPrefs.quality;
+    if (optQualityVal) optQualityVal.textContent = userPrefs.quality === 'low' ? 'Düşük' : (userPrefs.quality === 'medium' ? 'Orta' : 'Yüksek');
+  }
+  if (optBloomEl) optBloomEl.checked = Boolean(userPrefs.bloom);
+  if (optDropletsEl) optDropletsEl.checked = Boolean(userPrefs.droplets);
+  if (optFpsEl) optFpsEl.checked = Boolean(userPrefs.showFps);
+}
+const stabTabs = document.querySelectorAll('.settings-tab[data-stab]');
+const stabPanels = {
+  audio: document.getElementById('stab-audio'),
+  game: document.getElementById('stab-game'),
+  graphics: document.getElementById('stab-graphics'),
+};
+const stabTitles = { audio: 'Ses Ayarları', game: 'Oyun Ayarları', graphics: 'Grafik Ayarları' };
+stabTabs.forEach((btn) => {
+  btn.addEventListener('click', () => {
+    const id = btn.dataset.stab;
+    stabTabs.forEach((b) => b.classList.toggle('active', b === btn));
+    for (const k of Object.keys(stabPanels)) {
+      if (stabPanels[k]) stabPanels[k].classList.toggle('hidden', k !== id);
+    }
+    if (settingsHeadingEl) settingsHeadingEl.textContent = stabTitles[id] || 'Ayarlar';
+    sfx.unlock(); sfx.playClick();
+  });
+});
+if (optSensEl) optSensEl.addEventListener('input', () => { userPrefs.sens = Number(optSensEl.value) / 100; if (optSensVal) optSensVal.textContent = `%${optSensEl.value}`; saveUserPrefs(); });
+if (optTsensEl) optTsensEl.addEventListener('input', () => { userPrefs.tsens = Number(optTsensEl.value) / 100; if (optTsensVal) optTsensVal.textContent = `%${optTsensEl.value}`; saveUserPrefs(); });
+if (optFovEl) optFovEl.addEventListener('input', () => { userPrefs.fov = Number(optFovEl.value); if (optFovVal) optFovVal.textContent = `${optFovEl.value}°`; saveUserPrefs(); });
+if (optInvertYEl) optInvertYEl.addEventListener('change', () => { userPrefs.invertY = optInvertYEl.checked; saveUserPrefs(); });
+if (optHeadBobEl) optHeadBobEl.addEventListener('change', () => { userPrefs.headBob = optHeadBobEl.checked; saveUserPrefs(); });
+if (optCompassEl) optCompassEl.addEventListener('change', () => { userPrefs.compass = optCompassEl.checked; saveUserPrefs(); });
+if (optQualityEl) optQualityEl.addEventListener('change', () => { userPrefs.quality = optQualityEl.value; saveUserPrefs(); applyGraphicsPrefs(); syncAllSettingsUI(); });
+if (optBloomEl) optBloomEl.addEventListener('change', () => { userPrefs.bloom = optBloomEl.checked; saveUserPrefs(); applyGraphicsPrefs(); });
+if (optDropletsEl) optDropletsEl.addEventListener('change', () => { userPrefs.droplets = optDropletsEl.checked; saveUserPrefs(); });
+if (optFpsEl) optFpsEl.addEventListener('change', () => { userPrefs.showFps = optFpsEl.checked; saveUserPrefs(); applyGraphicsPrefs(); });
+applyGraphicsPrefs();
+syncAllSettingsUI();
 function syncAudioSettingsUI() {
   const s = sfx.getSettings();
   for (const k of Object.keys(volInputs)) {
@@ -1572,11 +1623,14 @@ if (volMuteToggle) {
     if (!sfx.muted) sfx.playClick();
   });
 }
-if (settingsResetBtn) {
+  if (settingsResetBtn) {
   settingsResetBtn.addEventListener('click', () => {
     sfx.unlock();
     sfx.resetSettings();
-    syncAudioSettingsUI();
+    Object.assign(userPrefs, DEFAULT_GAME_PREFS);
+    saveUserPrefs();
+    applyGraphicsPrefs();
+    syncAllSettingsUI();
     sfx.playClick();
   });
 }
@@ -1873,13 +1927,15 @@ window.addEventListener('pointermove', (e) => {
   if (e.pointerId === lookPointerId) {
     const dx = e.clientX - lookLast.x, dy = e.clientY - lookLast.y;
     lookLast = { x: e.clientX, y: e.clientY };
+    const ts = userPrefs.tsens || 1.0;
+    const inv = userPrefs.invertY ? -1 : 1;
     if (gameState.phase === 'ACTIVE_COMBAT' && isMyRole('gunner')) {
       const zoomScale = THREE.MathUtils.clamp(camera.fov / zoomFovs[0], 0.22, 1.0);
-      gunnerAimOffset.x = THREE.MathUtils.clamp(gunnerAimOffset.x + dx * 0.0042 * zoomScale, -1.85, 1.85);
-      gunnerAimOffset.y = THREE.MathUtils.clamp(gunnerAimOffset.y - dy * 0.0042 * zoomScale, -1.45, 1.45);
+      gunnerAimOffset.x = THREE.MathUtils.clamp(gunnerAimOffset.x + dx * 0.0042 * zoomScale * ts, -1.85, 1.85);
+      gunnerAimOffset.y = THREE.MathUtils.clamp(gunnerAimOffset.y - dy * 0.0042 * zoomScale * ts * inv, -1.45, 1.45);
     } else {
-      camYaw -= dx * 0.0058;
-      camPitch = THREE.MathUtils.clamp(camPitch + dy * 0.0048, -1.25, 1.35);
+      camYaw -= dx * 0.0058 * ts;
+      camPitch = THREE.MathUtils.clamp(camPitch + dy * 0.0048 * ts * inv, -1.25, 1.35);
     }
     return;
   }
@@ -1888,20 +1944,23 @@ window.addEventListener('pointermove', (e) => {
 
   if (gameState.phase === 'ACTIVE_COMBAT' && isMyRole('gunner')) {
     if (isPointerLocked()) {
-      // Relative pointer-locked gimbal slew (zoom-scaled, cursor NEVER leaves screen!)
+      // Relative pointer-locked gimbal slew (zoom-scaled + user sensitivity!)
       const zoomScale = THREE.MathUtils.clamp(camera.fov / zoomFovs[0], 0.22, 1.0);
-      gunnerAimOffset.x = THREE.MathUtils.clamp(gunnerAimOffset.x + e.movementX * 0.0032 * zoomScale, -1.85, 1.85);
-      gunnerAimOffset.y = THREE.MathUtils.clamp(gunnerAimOffset.y - e.movementY * 0.0032 * zoomScale, -1.45, 1.45);
+      const ms = userPrefs.sens || 1.0;
+      const inv = userPrefs.invertY ? -1 : 1;
+      gunnerAimOffset.x = THREE.MathUtils.clamp(gunnerAimOffset.x + e.movementX * 0.0032 * zoomScale * ms, -1.85, 1.85);
+      gunnerAimOffset.y = THREE.MathUtils.clamp(gunnerAimOffset.y - e.movementY * 0.0032 * zoomScale * ms * inv, -1.45, 1.45);
     } else {
-      // Fallback before first click / after Esc
       gunnerAimOffset.set(ndcMouse.x * 1.45, ndcMouse.y * 1.05);
     }
     return;
   }
 
   if (isPointerLocked()) {
-    camYaw -= e.movementX * 0.0028;
-    camPitch = THREE.MathUtils.clamp(camPitch + e.movementY * 0.0025, -1.25, 1.35);
+    const ms = userPrefs.sens || 1.0;
+    const inv = userPrefs.invertY ? -1 : 1;
+    camYaw -= e.movementX * 0.0028 * ms;
+    camPitch = THREE.MathUtils.clamp(camPitch + e.movementY * 0.0025 * ms * inv, -1.25, 1.35);
     return;
   }
 
@@ -2147,6 +2206,7 @@ function animate() {
     myPos.y += myVelY * dt;
     const floorY = arena.getFloorY(myPos.x, myPos.z, area);
     if (myPos.y <= floorY) {
+      if (!myGrounded && myVelY < -0.18) landingDip = Math.min(0.011, Math.abs(myVelY) * 0.018);
       // Smoothly climb marble mosque steps & slopes with zero snappy bounce!
       myPos.y = myGrounded ? THREE.MathUtils.lerp(myPos.y, floorY, Math.min(1, dt * 20)) : floorY;
       myVelY = 0;
@@ -2321,9 +2381,13 @@ function animate() {
     camera.lookAt(_camTarget);
     tmpFocus.set(myPos.x, 0, myPos.z);
   } else {
-    // True FIRST-PERSON (FPS) camera with Stand / Crouch / Prone (Z) + Tactical Lean (Q/V) + Sprint FOV kick!
-    const bob = moveSpeed > 0.03 ? Math.sin(orbitPreviewTime * (moveSpeed > 0.30 ? 15 : 10)) * (myProne ? 0.0008 : 0.0018) : 0;
-    const eyeH = (myProne ? PLAYER.height * 0.22 : (crouch ? PLAYER.height * 0.54 : PLAYER.height * 0.86)) + bob;
+    // True FIRST-PERSON (FPS) camera with Stand / Crouch / Prone (Z) + Tactical Lean (Q/V) + Strafe Roll + Landing Dip!
+    landingDip = Math.max(0, landingDip - dt * 0.045);
+    const bobAmp = userPrefs.headBob ? (myProne ? 0.0008 : 0.0018) : 0.0;
+    const bob = moveSpeed > 0.03 ? Math.sin(orbitPreviewTime * (moveSpeed > 0.30 ? 15 : 10)) * bobAmp : 0;
+    const eyeH = (myProne ? PLAYER.height * 0.22 : (crouch ? PLAYER.height * 0.54 : PLAYER.height * 0.86)) + bob - landingDip;
+    const strafeInput = (keys.has('d') ? 1 : 0) - (keys.has('a') ? 1 : 0) + (Math.abs(mobileMove.x) > 0.15 ? mobileMove.x : 0);
+    strafeRoll += (strafeInput * -0.022 - strafeRoll) * Math.min(1, dt * 9);
     _rightLean.set(Math.cos(camYaw), 0, -Math.sin(camYaw));
     camera.position.set(myPos.x, myPos.y + eyeH, myPos.z).addScaledVector(_rightLean, leanVal * 0.012);
     _lookDir.set(
@@ -2333,8 +2397,9 @@ function animate() {
     );
     _lookTarget.copy(camera.position).add(_lookDir);
     camera.lookAt(_lookTarget);
-    camera.rotateZ(-leanVal * 0.13);
-    const baseFov = moveSpeed > 0.32 ? 63 : (crouch ? 56 : 58);
+    camera.rotateZ(-leanVal * 0.13 + strafeRoll);
+    const baseUserFov = userPrefs.fov || 58;
+    const baseFov = moveSpeed > 0.32 ? baseUserFov + 5 : (crouch ? baseUserFov - 2 : baseUserFov);
     const targetFov = (binoActive && survActiveSlot === 1) ? 16 : baseFov;
     if (Math.abs(camera.fov - targetFov) > 0.05) {
       camera.fov += (targetFov - camera.fov) * Math.min(1, dt * 11);
@@ -2451,19 +2516,53 @@ function animate() {
     if (streakTimer <= 0 && streakBannerEl) streakBannerEl.classList.add('hidden');
   }
 
-  // Animate gentle drifting golden dust motes in Lobby
-  lobbyMotes.visible = phase === 'LOBBY' && !thermalMgr.isActive();
-  if (lobbyMotes.visible) {
-    const mp = lobbyMoteGeo.attributes.position.array;
-    for (let i = 0; i < lobbyMoteCount; i++) {
-      mp[i * 3 + 1] += dt * (0.008 + (i % 4) * 0.003);
-      mp[i * 3 + 0] += Math.sin(orbitPreviewTime * 0.9 + i) * dt * 0.005;
-      if (mp[i * 3 + 1] > LOBBY.floorY + 0.25) mp[i * 3 + 1] = LOBBY.floorY + 0.01;
+  // Live FPS Counter, Lobby Clock, Rain Droplets & Tactical Compass
+  if (userPrefs.showFps && fpsCounterEl) {
+    fpsAccum += dt; fpsFrames++;
+    if (fpsAccum >= 0.45) {
+      const fps = Math.round(fpsFrames / fpsAccum);
+      fpsCounterEl.textContent = `${fps} FPS`;
+      fpsCounterEl.classList.toggle('warn', fps < 45 && fps >= 28);
+      fpsCounterEl.classList.toggle('low', fps < 28);
+      fpsAccum = 0; fpsFrames = 0;
     }
-    lobbyMoteGeo.attributes.position.needsUpdate = true;
+  }
+  lobbyClockTimer -= dt;
+  if (lobbyClockTimer <= 0 && lobbyClockEl && phase === 'LOBBY') {
+    lobbyClockTimer = 1.0;
+    const now = new Date();
+    lobbyClockEl.textContent = now.toLocaleTimeString('tr-TR', { hour: '2-digit', minute: '2-digit', second: '2-digit' });
+  }
+  if (rainDropletsEl) {
+    const showDrops = userPrefs.droplets && (currentWeather === 'rain' || currentWeather === 'storm') && !isIndoors && !isGunnerNow && !inEntryScreen;
+    rainDropletsEl.style.opacity = showDrops ? (currentWeather === 'storm' ? '0.92' : '0.62') : '0';
+  }
+  if (compassBarEl) {
+    const showComp = userPrefs.compass && !inEntryScreen && !isGunnerNow && (phase === 'HIDE_AND_TAKEOFF' || phase === 'ACTIVE_COMBAT');
+    compassBarEl.classList.toggle('hidden', !showComp);
+    if (showComp) {
+      const deg = (((Math.round(-camYaw * 180 / Math.PI)) % 360) + 360) % 360;
+      const dirs = ['K', 'KD', 'D', 'GD', 'G', 'GB', 'B', 'KB'];
+      const dirLabel = dirs[Math.round(deg / 45) % 8];
+      if (compassDegEl) compassDegEl.textContent = `${dirLabel} ${String(deg).padStart(3, '0')}°`;
+      if (compassTrackEl) {
+        const l = dirs[(Math.round(deg / 45) + 7) % 8];
+        const r = dirs[(Math.round(deg / 45) + 1) % 8];
+        compassTrackEl.textContent = `${l}  ·  ${dirLabel}  ·  ${r}`;
+      }
+      if (compassAcMarkerEl) {
+        const acAng = Math.atan2(-(ac130.root.position.x - myPos.x), -(ac130.root.position.z - myPos.z));
+        let rel = acAng - camYaw;
+        while (rel > Math.PI) rel -= Math.PI * 2;
+        while (rel < -Math.PI) rel += Math.PI * 2;
+        const pct = THREE.MathUtils.clamp(50 + (-rel / (Math.PI * 0.55)) * 45, 8, 92);
+        compassAcMarkerEl.style.left = `${pct.toFixed(1)}%`;
+        compassAcMarkerEl.style.opacity = phase === 'ACTIVE_COMBAT' ? '1' : '0.35';
+      }
+    }
   }
 
-  // Animate gliding Black Sea seagulls, rising Çay Bardağı tea steam, statue halo & harbor beacons
+  // Animate realistic gliding Black Sea seagulls & maritime harbor beacons
   const showWowFX = !thermalMgr.isActive();
   seagullGroup.visible = showWowFX && phase !== 'ACTIVE_COMBAT';
   if (seagullGroup.visible) {
@@ -2475,33 +2574,11 @@ function animate() {
       const gy = g.height + Math.sin(orbitPreviewTime * 0.7 + g.flapPhase * 0.3) * 0.05;
       g.group.position.set(gx, gy, gz);
       g.group.rotation.y = -g.angle;
-      g.group.rotation.z = 0.22; // gentle bank into the sea circle
+      g.group.rotation.z = 0.22;
       const flap = Math.sin(g.flapPhase) * (Math.sin(orbitPreviewTime * 0.4 + g.angle) > 0.15 ? 0.52 : 0.10);
       g.wL.rotation.z = flap;
       g.wR.rotation.z = -flap;
     }
-  }
-  teaSteamGroup.visible = showWowFX;
-  if (teaSteamGroup.visible) {
-    for (const w of teaWisps) {
-      w.age += dt;
-      if (w.age >= w.life) w.age -= w.life;
-      const t = w.age / w.life;
-      const rx = LOBBY.teaTower.x + Math.sin(orbitPreviewTime * 0.55 + w.phase) * (0.04 + t * 0.14) + w.driftX * t;
-      const rz = LOBBY.teaTower.z + Math.cos(orbitPreviewTime * 0.42 + w.phase) * (0.04 + t * 0.14) + w.driftZ * t;
-      const ry = LOBBY.floorY + 0.56 + t * 0.58;
-      w.sp.position.set(rx, ry, rz);
-      const sz = 0.10 + t * 0.34;
-      w.sp.scale.set(sz, sz, 1);
-      w.sp.material.opacity = Math.sin(t * Math.PI) * 0.26;
-    }
-  }
-  statueHalo.visible = showWowFX;
-  if (statueHalo.visible) {
-    const pulse = 0.5 + 0.5 * Math.sin(orbitPreviewTime * 2.1);
-    statueHaloMat.opacity = 0.14 + pulse * 0.22;
-    const hs = 1.0 + pulse * 0.08;
-    statueHalo.scale.set(hs, hs, 1);
   }
   beaconRed.visible = showWowFX;
   beaconGreen.visible = showWowFX;

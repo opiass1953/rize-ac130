@@ -305,24 +305,145 @@ export function createGroundPBRMaps(maxAniso = 8) {
   });
   const concreteNormalC = heightCanvasToNormalCanvas(concreteHeightC, 2.5);
 
-  // 7. Terracotta Roof Tile Normal Map (overlapping curved ribs!)
-  const roofHeightC = makeCanvas(256, (ctx, s) => {
-    ctx.fillStyle = '#505050';
-    ctx.fillRect(0, 0, s, s);
-    for (let x = 0; x < s; x += 16) {
-      const gr = ctx.createLinearGradient(x, 0, x + 16, 0);
-      gr.addColorStop(0.0, '#2a2a2a');
-      gr.addColorStop(0.5, '#e6e6e6');
-      gr.addColorStop(1.0, '#2a2a2a');
-      ctx.fillStyle = gr;
-      ctx.fillRect(x, 0, 16, s);
-    }
-    for (let y = 0; y < s; y += 32) {
-      ctx.fillStyle = 'rgba(0,0,0,0.45)';
-      ctx.fillRect(0, y, s, 3);
-    }
-  });
-  const roofNormalC = heightCanvasToNormalCanvas(roofHeightC, 3.4);
+  // 7. Crisp 512x512 Karadeniz Roof Tile PBR Maps (Terracotta Albedo, Dark Slate Albedo, Height->Normal, Roughness)
+  const buildRoofTileCanvas = (s, mode) => {
+    const cols = 16; // curved barrel tiles across
+    const rows = 10; // overlapping courses down
+    const tw = s / cols;
+    const th = s / rows;
+
+    return makeCanvas(s, (ctx) => {
+      if (mode === 'height') {
+        ctx.fillStyle = '#404040';
+        ctx.fillRect(0, 0, s, s);
+      } else if (mode === 'rough') {
+        ctx.fillStyle = '#d4d4d4';
+        ctx.fillRect(0, 0, s, s);
+      } else if (mode === 'dark') {
+        ctx.fillStyle = '#2d333b';
+        ctx.fillRect(0, 0, s, s);
+      } else {
+        ctx.fillStyle = '#9e4d37';
+        ctx.fillRect(0, 0, s, s);
+      }
+
+      for (let r = 0; r < rows; r++) {
+        const y = r * th;
+        const stagger = (r % 2) * (tw * 0.5);
+        for (let c = -1; c <= cols; c++) {
+          const x = c * tw + stagger;
+          const hash = Math.abs(Math.sin(r * 127.1 + c * 311.7) * 43758.5453) % 1;
+          const hash2 = Math.abs(Math.sin(r * 53.3 + c * 197.9) * 19532.17) % 1;
+
+          if (mode === 'height') {
+            const grad = ctx.createLinearGradient(x, y, x + tw, y);
+            grad.addColorStop(0.0, '#202020');
+            grad.addColorStop(0.18, '#6a6a6a');
+            grad.addColorStop(0.5, '#f0f0f0');
+            grad.addColorStop(0.82, '#6a6a6a');
+            grad.addColorStop(1.0, '#202020');
+            ctx.fillStyle = grad;
+            ctx.fillRect(x, y, tw + 0.5, th + 0.5);
+            // Overlapping bottom step shadow in height
+            const lgrad = ctx.createLinearGradient(x, y + th - 10, x, y + th);
+            lgrad.addColorStop(0, 'rgba(0,0,0,0)');
+            lgrad.addColorStop(1, 'rgba(0,0,0,0.68)');
+            ctx.fillStyle = lgrad;
+            ctx.fillRect(x, y + th - 10, tw + 0.5, 10);
+          } else if (mode === 'rough') {
+            const rv = Math.floor(178 + hash * 48);
+            const grad = ctx.createLinearGradient(x, y, x + tw, y);
+            grad.addColorStop(0.0, `rgb(${Math.min(255, rv + 24)},${Math.min(255, rv + 24)},${Math.min(255, rv + 24)})`);
+            grad.addColorStop(0.5, `rgb(${Math.max(120, rv - 22)},${Math.max(120, rv - 22)},${Math.max(120, rv - 22)})`);
+            grad.addColorStop(1.0, `rgb(${Math.min(255, rv + 24)},${Math.min(255, rv + 24)},${Math.min(255, rv + 24)})`);
+            ctx.fillStyle = grad;
+            ctx.fillRect(x, y, tw + 0.5, th + 0.5);
+            // Darker/smoother water-damp moss streaks near overlap lip
+            if (hash2 > 0.72) {
+              ctx.fillStyle = 'rgba(235,235,235,0.45)';
+              ctx.fillRect(x + 2, y + th - 8, tw - 4, 7);
+            }
+          } else if (mode === 'dark') {
+            // Anthracite / dark slate Karadeniz roof tiles
+            const baseR = 52 + Math.floor((hash - 0.5) * 18);
+            const baseG = 58 + Math.floor((hash - 0.5) * 18);
+            const baseB = 66 + Math.floor((hash - 0.5) * 20);
+            const grad = ctx.createLinearGradient(x, y, x + tw, y);
+            grad.addColorStop(0.0, `rgb(${baseR - 18},${baseG - 18},${baseB - 18})`);
+            grad.addColorStop(0.45, `rgb(${baseR + 18},${baseG + 20},${baseB + 22})`);
+            grad.addColorStop(0.75, `rgb(${baseR + 4},${baseG + 5},${baseB + 7})`);
+            grad.addColorStop(1.0, `rgb(${baseR - 20},${baseG - 20},${baseB - 20})`);
+            ctx.fillStyle = grad;
+            ctx.fillRect(x, y, tw + 0.5, th + 0.5);
+            // Slight top highlight and overlap shadow
+            ctx.fillStyle = 'rgba(255,255,255,0.06)';
+            ctx.fillRect(x + 2, y + 1, tw - 4, 2);
+            const sgrad = ctx.createLinearGradient(x, y + th - 11, x, y + th);
+            sgrad.addColorStop(0, 'rgba(0,0,0,0)');
+            sgrad.addColorStop(1, 'rgba(8,10,14,0.62)');
+            ctx.fillStyle = sgrad;
+            ctx.fillRect(x, y + th - 11, tw + 0.5, 11);
+            // Subtle lichen/moss weathering
+            if (hash2 > 0.78) {
+              ctx.fillStyle = 'rgba(64,82,58,0.28)';
+              ctx.fillRect(x + 1, y + th - 12, tw * (0.4 + hash * 0.45), 9);
+            }
+          } else {
+            // Weathered Karadeniz terracotta clay tiles
+            const red = 172 + Math.floor((hash - 0.5) * 44);
+            const grn = 86 + Math.floor((hash - 0.5) * 28);
+            const blu = 60 + Math.floor((hash - 0.5) * 22);
+            const grad = ctx.createLinearGradient(x, y, x + tw, y);
+            grad.addColorStop(0.0, `rgb(${Math.max(40, red - 42)},${Math.max(24, grn - 28)},${Math.max(18, blu - 20)})`);
+            grad.addColorStop(0.45, `rgb(${Math.min(235, red + 24)},${Math.min(180, grn + 16)},${Math.min(140, blu + 12)})`);
+            grad.addColorStop(0.75, `rgb(${red},${grn},${blu})`);
+            grad.addColorStop(1.0, `rgb(${Math.max(36, red - 48)},${Math.max(22, grn - 32)},${Math.max(16, blu - 24)})`);
+            ctx.fillStyle = grad;
+            ctx.fillRect(x, y, tw + 0.5, th + 0.5);
+            // Subtle rim light at upper edge
+            ctx.fillStyle = 'rgba(255,220,190,0.12)';
+            ctx.fillRect(x + 2, y + 1, tw - 4, 2);
+            // Row overlap shadow
+            const sgrad = ctx.createLinearGradient(x, y + th - 12, x, y + th);
+            sgrad.addColorStop(0, 'rgba(0,0,0,0)');
+            sgrad.addColorStop(1, 'rgba(26,12,8,0.58)');
+            ctx.fillStyle = sgrad;
+            ctx.fillRect(x, y + th - 12, tw + 0.5, 12);
+            // Occasional humid Black Sea moss / weathering
+            if (hash2 > 0.72) {
+              ctx.fillStyle = 'rgba(58,76,40,0.34)';
+              ctx.fillRect(x + 1, y + th - 13, tw * (0.4 + hash * 0.5), 10);
+            } else if (hash2 < 0.14) {
+              ctx.fillStyle = 'rgba(32,20,16,0.22)';
+              ctx.fillRect(x + 2, y + 4, tw - 4, th - 6);
+            }
+          }
+        }
+      }
+
+      // Fine clay/slate mineral speckle grain
+      for (let i = 0; i < 6500; i++) {
+        const gx = (i * 193 + (i % 11) * 17) % s;
+        const gy = (i * 97 + Math.floor(i / 13) * 29) % s;
+        if (mode === 'height') {
+          ctx.fillStyle = i % 2 === 0 ? 'rgba(255,255,255,0.08)' : 'rgba(0,0,0,0.10)';
+        } else if (mode === 'rough') {
+          ctx.fillStyle = i % 2 === 0 ? 'rgba(235,235,235,0.12)' : 'rgba(130,130,130,0.12)';
+        } else if (mode === 'dark') {
+          ctx.fillStyle = i % 9 === 0 ? 'rgba(92,102,88,0.14)' : (i % 2 === 0 ? 'rgba(255,255,255,0.04)' : 'rgba(0,0,0,0.12)');
+        } else {
+          ctx.fillStyle = i % 11 === 0 ? 'rgba(62,80,44,0.16)' : (i % 2 === 0 ? 'rgba(255,215,180,0.06)' : 'rgba(0,0,0,0.10)');
+        }
+        ctx.fillRect(gx, gy, 2, 2);
+      }
+    });
+  };
+
+  const roofAlbedoC = buildRoofTileCanvas(512, 'terracotta');
+  const roofDarkAlbedoC = buildRoofTileCanvas(512, 'dark');
+  const roofRoughC = buildRoofTileCanvas(512, 'rough');
+  const roofHeightC = buildRoofTileCanvas(512, 'height');
+  const roofNormalC = heightCanvasToNormalCanvas(roofHeightC, 3.6);
 
   // 8. Veined Marble Normal Map (for statue plinth & curbs)
   const marbleHeightC = makeCanvas(256, (ctx, s) => {
@@ -361,8 +482,60 @@ export function createGroundPBRMaps(maxAniso = 8) {
     terrainNormal: canvasToTex(terrainNormalC, 42, 42, false, maxAniso),
     concreteNormal: canvasToTex(concreteNormalC, 10, 4, false, maxAniso),
     wallNormal: canvasToTex(concreteNormalC, 4, 4, false, maxAniso),
-    roofNormal: canvasToTex(roofNormalC, 6, 6, false, maxAniso),
+    roofMap: canvasToTex(roofAlbedoC, 4, 4, true, maxAniso),
+    roofDarkMap: canvasToTex(roofDarkAlbedoC, 4, 4, true, maxAniso),
+    roofRough: canvasToTex(roofRoughC, 4, 4, false, maxAniso),
+    roofNormal: canvasToTex(roofNormalC, 4, 4, false, maxAniso),
     marbleNormal: canvasToTex(marbleNormalC, 2, 2, false, maxAniso),
+  };
+}
+
+let sharedRoofBundle = null;
+
+function ensureSharedRoofMaps(maxAniso = 8) {
+  if (sharedRoofBundle && sharedRoofBundle.maxAniso >= maxAniso) return sharedRoofBundle;
+  const maps = createGroundPBRMaps(maxAniso);
+  const terracottaMat = new THREE.MeshStandardMaterial({
+    name: 'Shared_Karadeniz_Terracotta_Roof',
+    map: maps.roofMap,
+    normalMap: maps.roofNormal,
+    normalScale: new THREE.Vector2(1.05, 1.05),
+    roughnessMap: maps.roofRough,
+    roughness: 0.80,
+    metalness: 0.04,
+    color: new THREE.Color('#d28268'),
+    side: THREE.DoubleSide,
+  });
+  const slateMat = new THREE.MeshStandardMaterial({
+    name: 'Shared_Karadeniz_Slate_Roof',
+    map: maps.roofDarkMap,
+    normalMap: maps.roofNormal,
+    normalScale: new THREE.Vector2(0.95, 0.95),
+    roughnessMap: maps.roofRough,
+    roughness: 0.72,
+    metalness: 0.14,
+    color: new THREE.Color('#b6bcc4'),
+    side: THREE.DoubleSide,
+  });
+  const woodEavesMat = new THREE.MeshStandardMaterial({
+    name: 'Shared_Karadeniz_Wood_Eaves',
+    color: new THREE.Color('#4b3424'),
+    normalMap: maps.wallNormal,
+    normalScale: new THREE.Vector2(0.45, 0.45),
+    roughness: 0.88,
+    metalness: 0.02,
+    side: THREE.DoubleSide,
+  });
+  sharedRoofBundle = { maxAniso, maps, terracottaMat, slateMat, woodEavesMat };
+  return sharedRoofBundle;
+}
+
+export function getSharedRoofMaterials(maxAniso = 8) {
+  const b = ensureSharedRoofMaps(maxAniso);
+  return {
+    terracottaMat: b.terracottaMat,
+    slateMat: b.slateMat,
+    woodEavesMat: b.woodEavesMat,
   };
 }
 
@@ -404,9 +577,57 @@ export function applyEnhancedGroundMaterials(mapRoot, maxAniso = 8) {
   trackWet(matTerrace, 0.55, 0.16, 0.22);
 
   const patchedMats = new Set();
+  const patchRoofMaterial = (mt) => {
+    const rawName = mt.name || '';
+    const mn = rawName.toLowerCase();
+    if (rawName === 'Rize_Building_Roof_EXP' || mn.includes('rize_building_roof_exp')) {
+      mt.vertexColors = false;
+      mt.map = m.roofMap;
+      mt.normalMap = m.roofNormal;
+      mt.normalScale = new THREE.Vector2(1.05, 1.05);
+      mt.roughnessMap = m.roofRough;
+      if (mt.color) mt.color.set('#c97a63');
+      mt.roughness = 0.78;
+      mt.metalness = 0.04;
+      mt.needsUpdate = true;
+      return true;
+    }
+    if (rawName === 'KUY_Mat_Roof' || mn === 'kuy_mat_roof') {
+      mt.vertexColors = false;
+      mt.map = m.roofMap;
+      mt.normalMap = m.roofNormal;
+      mt.normalScale = new THREE.Vector2(1.0, 1.0);
+      mt.roughnessMap = m.roofRough;
+      if (mt.color) mt.color.set('#c8765e');
+      mt.roughness = 0.80;
+      mt.needsUpdate = true;
+      return true;
+    }
+    if (rawName === 'DTD_RoofFlat' || rawName === 'KUY_Mat_RoofFlat' || mn === 'dtd_roofflat' || mn === 'kuy_mat_roofflat') {
+      mt.vertexColors = false;
+      mt.map = m.roofDarkMap;
+      mt.normalMap = m.roofNormal;
+      mt.normalScale = new THREE.Vector2(0.85, 0.85);
+      mt.roughnessMap = m.roofRough;
+      if (mt.color) mt.color.set('#aeb5be');
+      mt.roughness = 0.82;
+      mt.metalness = 0.08;
+      mt.needsUpdate = true;
+      return true;
+    }
+    return false;
+  };
+
   mapRoot.traverse((obj) => {
     if (!obj.isMesh) return;
     const n = obj.name || '';
+    const matsAll = Array.isArray(obj.material) ? obj.material : [obj.material];
+    for (const mt of matsAll) {
+      if (!mt || patchedMats.has(mt)) continue;
+      if (patchRoofMaterial(mt)) {
+        patchedMats.add(mt);
+      }
+    }
     if (n.includes('DTD_Prop_PlazaSlab') || n.includes('V3_Park_Plaza') || n.includes('V3_Park_Brk')) {
       obj.material = matPlaza;
     } else if (n === 'Rize_Roads' || n.startsWith('Rize_Roads') || n.startsWith('Rize_East_OSM_Roads')) {
@@ -466,6 +687,13 @@ export function applyEnhancedGroundMaterials(mapRoot, maxAniso = 8) {
         if (mn.includes('roof') || mn.includes('tile')) {
           mt.normalMap = m.roofNormal;
           mt.normalScale = new THREE.Vector2(0.85, 0.85);
+          if (!mt.map) {
+            mt.vertexColors = false;
+            mt.map = m.roofMap;
+            mt.roughnessMap = m.roofRough;
+            if (mt.color) mt.color.set('#c97a63');
+            mt.roughness = 0.80;
+          }
         } else if (!mn.includes('glass') && !mn.includes('win')) {
           mt.normalMap = m.wallNormal;
           mt.normalScale = new THREE.Vector2(0.45, 0.45);

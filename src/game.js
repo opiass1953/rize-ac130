@@ -7,16 +7,17 @@ import { RenderPass } from 'three/addons/postprocessing/RenderPass.js';
 import { UnrealBloomPass } from 'three/addons/postprocessing/UnrealBloomPass.js';
 import { ShaderPass } from 'three/addons/postprocessing/ShaderPass.js';
 import { OutputPass } from 'three/addons/postprocessing/OutputPass.js';
-import { createSkyMaterial, createOceanMaterial, buildShoreMaskTexture } from '../shaders.js?v=14';
+import { createSkyMaterial, createOceanMaterial, buildShoreMaskTexture } from '../shaders.js?v=15';
 import { FLIRPostShader, createThermalManager } from './thermal.js?v=13';
 import { LOBBY, ARENA, PLAYER, MATCH, CHARACTER_OPTIONS, VISUAL_TUNING } from './config.js?v=2';
 import { createCharacterMesh } from './character.js?v=6';
 import { createPhysicsFX } from './physics.js?v=14';
 import { createAC130 } from './ac130.js?v=10';
-import { createArena } from './arena.js?v=28';
+import { createArena } from './arena.js?v=29';
+import { createWorldOptimizer } from './world_opt.js?v=1';
 import { createNetwork } from './network.js?v=10';
 import { sfx } from './audio.js?v=12';
-import { setGroundWetness } from './textures.js?v=4';
+import { setGroundWetness } from './textures.js?v=5';
 import { createWaterfrontRealism } from './realism.js?v=5';
 import { buildIglaMesh, createFlareSalvoFX, createIglaMissileFX } from './igla.js?v=4';
 
@@ -403,10 +404,12 @@ const reflMatrix = new THREE.Matrix4();
 oceanMat.uniforms.uReflMap.value = reflTarget.texture;
 oceanMat.uniforms.uHasReflMap.value = 1.0;
 let reflFrame = 0;
+let radarAccum = 0;
 
 // ===== GAME SUBSYSTEMS =====
 const physics = createPhysicsFX(scene);
 const arena = createArena(scene, physics);
+const worldOpt = createWorldOptimizer();
 const waterfront = createWaterfrontRealism(scene);
 const ac130 = createAC130(scene);
 
@@ -1535,13 +1538,15 @@ gltfLoader.load(`./assets/rize_map.glb?v=11`, (gltf) => {
     child.castShadow = isLocalCaster;
     child.receiveShadow = true;
 
-    // Reflection Layer 1: ONLY major coastal/horizon silhouettes render into water reflection!
+    // Reflection Layer 1: major coastal/horizon silhouettes + skyline render into water reflection!
     if (
       bn.startsWith('Rize_Terrain') || bn.startsWith('Rize_East_Terrain') || bn.startsWith('Rize_Outer_Real_Terrain') ||
       bn.startsWith('Rize_Buildings') || bn.startsWith('Rize_East_Buildings') ||
       bn.startsWith('Rize_Trees') || bn.startsWith('Rize_East_Trees') ||
       bn.startsWith('Rize_Seawall') || bn.startsWith('Rize_East_Seawall') ||
-      bn.startsWith('TeaTower_') || bn.startsWith('Kale_') || bn.startsWith('LOB_Terrace_Slab')
+      bn.startsWith('TeaTower_') || bn.startsWith('Kale_') || bn.startsWith('LOB_Terrace_Slab') ||
+      bn.startsWith('DTD_BLDG_') || bn.startsWith('CITY_BLDG_') ||
+      bn.startsWith('V3_Mosque') || bn.startsWith('V4_Clock') || bn.startsWith('KUY_')
     ) {
       child.layers.enable(REFL_LAYER);
     }
@@ -1566,6 +1571,22 @@ gltfLoader.load(`./assets/rize_map.glb?v=11`, (gltf) => {
   if (shoreMask) {
     oceanMat.uniforms.uShoreMap.value = shoreMask.texture;
     oceanMat.uniforms.uHasShoreMap.value = 1.0;
+  }
+  worldOpt.buildRoofsAndSectors(root, arena, maxAniso);
+  const bMap = arena.getBuildingsMap();
+  for (const bKey of Object.keys(bMap)) {
+    const b = bMap[bKey];
+    if (!b || !b.entries) continue;
+    if (
+      bKey.startsWith('blk_DTD_BLDG_') || bKey.startsWith('blk_CITY_BLDG_') ||
+      bKey === 'mosque' || bKey === 'clock' || bKey.startsWith('kuy_') ||
+      bKey === 'pafuli' || bKey === 'altinzade'
+    ) {
+      for (let i = 0; i < b.entries.length; i++) {
+        const entry = b.entries[i];
+        if (entry.isRoof && entry.mesh) entry.mesh.layers.enable(REFL_LAYER);
+      }
+    }
   }
   renderer.shadowMap.needsUpdate = true;
   mapLoaded = true; progressBar.style.width = acLoaded ? '95%' : '65%'; checkReady();
@@ -2878,6 +2899,10 @@ function animate() {
     }
   }
 
+  // Frustum-cull sectors, buildings & trees after camera position/orientation/projection are finalized
+  camera.updateMatrixWorld();
+  worldOpt.updateVisibility(camera, phase, isGunnerNow);
+
   // Adaptive crisp shadow frustum + manual throttled shadow updates (zero redundant renders!)
   const isGunnerTransit = isGunnerNow && phase === 'HIDE_AND_TAKEOFF';
   const wantShadow = !isGunnerTransit && !thermalMgr.isActive();
@@ -2927,18 +2952,20 @@ function animate() {
     }
   }
 
-  // Update Survivor Tactical Radar Minimap
+  // Update Survivor Tactical Radar Minimap (throttled to 20 Hz)
   if (radarCtx && !isGunnerNow && (phase === 'HIDE_AND_TAKEOFF' || phase === 'ACTIVE_COMBAT')) {
-    drawRadar(dt);
+    radarAccum += dt;
+    if (radarAccum >= 0.05) {
+      drawRadar(radarAccum);
+      radarAccum = 0;
+    }
   }
 
   // Zero-thrash planar mirror reflection on Layer 1 (NO shadowMap.enabled or clippingPlanes toggling!)
-  const isGunnerAerial = isGunnerNow && (phase === 'ACTIVE_COMBAT' || phase === 'HIDE_AND_TAKEOFF');
   if (oceanMat.uniforms.uFastOcean) {
-    oceanMat.uniforms.uFastOcean.value = isGunnerAerial ? 1.0 : 0.0;
+    oceanMat.uniforms.uFastOcean.value = (gpuInfo.isCpu || userPrefs.quality === 'low') ? 1.0 : 0.0;
   }
-  const nearWaterView = inEntryScreen || phase === 'LOBBY' || myPos.z < -15.35;
-  const wantRefl = !thermalMgr.isActive() && !isGunnerAerial && nearWaterView && camera.position.y > WATER_Y + 0.02;
+  const wantRefl = !thermalMgr.isActive() && !(isGunnerNow && phase === 'ACTIVE_COMBAT') && (inEntryScreen || phase === 'LOBBY' || isGunnerTransit || myPos.z < -14.6) && camera.position.y > WATER_Y + 0.02;
   oceanMat.uniforms.uHasReflMap.value = wantRefl ? 1.0 : 0.0;
   if (wantRefl && (reflFrame % 4 === 0)) {
     reflCamera.fov = camera.fov;

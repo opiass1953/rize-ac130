@@ -467,55 +467,88 @@ export function createOceanMaterial(skyUniforms, shoreBounds) {
 
       ${ATMOSPHERE_GLSL}
 
-      // 6-octave rotated wave field height for rich organic ripples & swells
-      float oceanHeight(vec2 p, float t, float detailFade) {
-        float h = 0.0;
-        // Broad Black Sea swells
-        h += sin(dot(p, vec2(0.86, 0.51)) * 0.24 + t * 1.05) * 0.42;
-        h += sin(dot(p, vec2(-0.55, 0.83)) * 0.37 + t * 1.32) * 0.28;
-        h += sin(dot(p, vec2(0.32, -0.95)) * 0.68 + t * 1.65) * 0.16;
+      // Multi-octave rotated Gerstner swells + organic domain-warped ripples & capillary shimmer
+      float gerstnerOctave(vec2 p, vec2 dir, float freq, float speed, float amp, float steep, float t) {
+        float phase = dot(p, dir) * freq + t * speed;
+        float s = sin(phase);
+        // Subtle sharpened crest / broad trough profile matching Black Sea chop
+        float shaped = s + steep * 0.28 * (s * s - 0.5);
+        return shaped * amp;
+      }
 
-        // Medium chop (domain-warped slightly with noise2)
-        float n1 = noise2(p * 0.28 + vec2(t * 0.32, -t * 0.19));
-        h += (n1 - 0.5) * 0.58;
+      float oceanHeight(vec2 p, float t, float midFade, float detailFade) {
+        // Broad rotated Karadeniz swells (always active in full-quality mode)
+        float h = gerstnerOctave(p, vec2(0.86, 0.51), 0.24, 1.05, 0.42, 0.72, t);
+        h += gerstnerOctave(p, vec2(-0.55, 0.83), 0.37, 1.32, 0.28, 0.65, t);
+        h += gerstnerOctave(p, vec2(0.32, -0.95), 0.68, 1.65, 0.16, 0.55, t);
 
-        // Fine sunlit capillary shimmer up close
-        if (detailFade > 0.05) {
-          float n2 = noise2(p * 0.62 + vec2(-t * 0.44, t * 0.37));
-          float n3 = noise2(p * 1.85 + vec2(t * 0.88, t * 0.54));
-          h += ((n2 - 0.5) * 0.30 + (n3 - 0.5) * 0.16) * detailFade;
+        // Secondary rotated swell + medium domain-warped chop fading smoothly toward dist = 380
+        if (midFade > 0.01) {
+          h += gerstnerOctave(p, vec2(-0.91, -0.41), 1.08, 1.98, 0.095, 0.48, t) * midFade;
+          float n1 = noise2(p * 0.28 + vec2(t * 0.32, -t * 0.19));
+          h += (n1 - 0.5) * 0.58 * midFade;
+        }
+
+        // Fine sunlit capillary micro-ripples up close
+        if (detailFade > 0.01) {
+          float n2 = noise2(p * 0.66 + vec2(-t * 0.44, t * 0.37));
+          float n3 = noise2(p * 1.92 + vec2(t * 0.88, t * 0.54));
+          h += ((n2 - 0.5) * 0.32 + (n3 - 0.5) * 0.18) * detailFade;
         }
         return h * uWaveScale;
       }
 
       vec3 oceanNormal(vec2 p, float t, float dist) {
-        if (uFastOcean > 0.5 || dist > 150.0) {
-          // Analytical swell normal + 1 coarse ripple sample (3x faster far/aerial ocean!)
+        float amp = mix(0.145, 0.06, smoothstep(80.0, 620.0, dist));
+        if (uFastOcean > 0.5) {
+          // Fast analytical swell normal + 1 coarse ripple sample (low quality / CPU GPU mode only)
           float w1 = cos(dot(p, vec2(0.86, 0.51)) * 0.24 + t * 1.05) * 0.1008;
           float w2 = cos(dot(p, vec2(-0.55, 0.83)) * 0.37 + t * 1.32) * 0.1036;
           float w3 = cos(dot(p, vec2(0.32, -0.95)) * 0.68 + t * 1.65) * 0.1088;
           float n1 = (noise2(p * 0.24 + vec2(t * 0.30, -t * 0.18)) - 0.5) * 0.22;
           float dhx = (w1 * 0.86 - w2 * 0.55 + w3 * 0.32 + n1) * uWaveScale;
           float dhz = (w1 * 0.51 + w2 * 0.83 - w3 * 0.95 - n1 * 0.7) * uWaveScale;
-          float amp = mix(0.11, 0.055, smoothstep(70.0, 620.0, dist));
-          return normalize(vec3(-dhx * amp, 1.0, -dhz * amp));
+          float fastAmp = mix(0.11, 0.055, smoothstep(70.0, 620.0, dist));
+          return normalize(vec3(-dhx * fastAmp, 1.0, -dhz * fastAmp));
         }
-        float detailFade = 1.0 - smoothstep(45.0, 300.0, dist);
-        float eps = mix(0.14, 0.55, smoothstep(25.0, 320.0, dist));
-        float hC = oceanHeight(p, t, detailFade);
-        float hX = oceanHeight(p + vec2(eps, 0.0), t, detailFade);
-        float hZ = oceanHeight(p + vec2(0.0, eps), t, detailFade);
-        float amp = mix(0.13, 0.06, smoothstep(70.0, 620.0, dist));
-        return normalize(vec3((hC - hX) / eps * amp, 1.0, (hC - hZ) / eps * amp));
+
+        // Full multi-octave rotated Gerstner + micro-ripple normal smoothly fading out to dist = 380.0
+        float midFade = 1.0 - smoothstep(140.0, 380.0, dist);
+        float detailFade = 1.0 - smoothstep(55.0, 380.0, dist);
+        float eps = mix(0.12, 0.52, smoothstep(20.0, 380.0, dist));
+        float invEpsAmp = amp / eps;
+        float hC = oceanHeight(p, t, midFade, detailFade);
+        float hX = oceanHeight(p + vec2(eps, 0.0), t, midFade, detailFade);
+        float hZ = oceanHeight(p + vec2(0.0, eps), t, midFade, detailFade);
+        return normalize(vec3((hC - hX) * invEpsAmp, 1.0, (hC - hZ) * invEpsAmp));
       }
 
       void main() {
         vec2 p = vWorldPos.xz;
         vec3 viewVec = cameraPosition - vWorldPos;
         float dist = length(viewVec);
-        vec3 V = viewVec / max(0.001, dist);
+        float invDist = 1.0 / max(0.001, dist);
+        vec3 V = viewVec * invDist;
         vec3 L = normalize(uSunDir);
+
+        // Seamless exact FogExp2 factor matching scene.fog (hoisted for fast distant early-out)
+        float effFogDens = max(uFogDensity, mix(0.0014, 0.0032, uOvercast));
+        float fd = dist * effFogDens;
+        float fogAmt = clamp(1.0 - exp(-fd * fd), 0.0, 1.0);
+
+        vec3 hazeDir = normalize(vec3(-viewVec.x, 0.02, -viewVec.z));
+        vec3 horizonCol = computeAtmosphere(hazeDir, L, uOvercast, uNight);
+        float fogBlend = clamp(uOvercast * 0.85 + uNight * 0.70 + smoothstep(0.008, 0.06, uFogDensity) * 0.95, 0.0, 1.0);
+        vec3 targetFogCol = mix(horizonCol, uFogColor, fogBlend);
+
+        // Early-out beyond dense horizon fog to skip normals, clouds, planar reflection & foam
+        if (fogAmt > 0.96) {
+          gl_FragColor = vec4(targetFogCol, 1.0);
+          return;
+        }
+
         float dusk = smoothstep(0.46, 0.06, clamp(L.y, -0.05, 1.0)) * (1.0 - uNight);
+        float sunLift = 0.35 + 0.65 * clamp(L.y * 2.4, 0.0, 1.0);
 
         vec3 N = oceanNormal(p, uTime, dist);
         vec3 R = reflect(-V, N);
@@ -523,13 +556,15 @@ export function createOceanMaterial(skyUniforms, shoreBounds) {
 
         // Accurate Schlick Fresnel (water F0 = 0.02)
         float cosNV = max(dot(N, V), 0.0);
-        float fresnel = 0.02 + 0.98 * pow(1.0 - cosNV, 4.4);
+        float oneMinusCos = 1.0 - cosNV;
+        float fresnel = 0.02 + 0.98 * pow(oneMinusCos, 4.4);
 
         // Baked coastal proximity mask (R = tight shoreline contact, G = wider shallow turquoise band)
         float shoreTight = 0.0;
         float shoreWide = 0.0;
         if (uHasShoreMap > 0.5) {
-          vec2 uv = (p - uShoreMin) / max(vec2(1.0), uShoreMax - uShoreMin);
+          vec2 shoreSpan = max(vec2(1.0), uShoreMax - uShoreMin);
+          vec2 uv = (p - uShoreMin) / shoreSpan;
           if (uv.x >= 0.0 && uv.x <= 1.0 && uv.y >= 0.0 && uv.y <= 1.0) {
             vec2 sm = texture2D(uShoreMap, uv).rg;
             shoreTight = sm.r;
@@ -537,10 +572,10 @@ export function createOceanMaterial(skyUniforms, shoreBounds) {
           }
         }
 
-        // Physical Beer-Lambert deep Karadeniz (rich moody dark navy-slate -> subtle coastal teal)
-        vec3 deepCol = mix(vec3(0.002, 0.020, 0.046), vec3(0.003, 0.011, 0.026), dusk);
-        vec3 midCol = mix(vec3(0.006, 0.062, 0.106), vec3(0.007, 0.029, 0.056), dusk);
-        vec3 shallowCol = mix(vec3(0.018, 0.148, 0.168), vec3(0.028, 0.088, 0.102), dusk);
+        // Physical Beer-Lambert deep Karadeniz gradient (dark navy-teal -> emerald-cyan shallows)
+        vec3 deepCol = mix(vec3(0.002, 0.019, 0.048), vec3(0.003, 0.011, 0.028), dusk);
+        vec3 midCol = mix(vec3(0.005, 0.066, 0.114), vec3(0.007, 0.030, 0.058), dusk);
+        vec3 shallowCol = mix(vec3(0.016, 0.162, 0.180), vec3(0.026, 0.092, 0.106), dusk);
         deepCol = mix(deepCol, vec3(0.012, 0.022, 0.030), uOvercast * 0.85);
         midCol = mix(midCol, vec3(0.026, 0.044, 0.054), uOvercast * 0.85);
         shallowCol = mix(shallowCol, vec3(0.052, 0.082, 0.092), uOvercast * 0.80);
@@ -548,26 +583,25 @@ export function createOceanMaterial(skyUniforms, shoreBounds) {
         midCol = mix(midCol, vec3(0.003, 0.012, 0.028), uNight);
         shallowCol = mix(shallowCol, vec3(0.008, 0.026, 0.040), uNight);
 
-        float shallowBand = smoothstep(0.10, 0.74, shoreWide);
-        vec3 waterBody = mix(deepCol, midCol, 0.24 + 0.36 * vCrest);
-        waterBody = mix(waterBody, shallowCol, shallowBand * 0.65);
+        float shallowBand = smoothstep(0.08, 0.76, shoreWide);
+        vec3 waterBody = mix(deepCol, midCol, 0.22 + 0.38 * vCrest);
+        waterBody = mix(waterBody, shallowCol, shallowBand * 0.70);
 
-        // Subtle deep subsurface emerald-indigo glow peeking through backlit wave crests
-        float sssFactor = pow(max(0.0, dot(V, -L + N * 0.45)), 3.2) * (0.28 + 0.72 * vCrest);
-        vec3 sssCol = mix(vec3(0.02, 0.24, 0.26), vec3(0.20, 0.18, 0.12), dusk);
-        waterBody += sssCol * sssFactor * 0.30 * (1.0 - uOvercast * 0.75) * (1.0 - uNight * 0.85);
+        // Backlit emerald-cyan wave-crest subsurface scattering (Beer-Lambert thin-crest glow)
+        float sssFactor = pow(max(0.0, dot(V, -L + N * 0.45)), 3.0) * (0.28 + 0.72 * vCrest);
+        float sssSide = pow(max(0.0, dot(N, L)), 1.6) * vCrest * 0.18;
+        vec3 sssCol = mix(vec3(0.018, 0.28, 0.29), vec3(0.24, 0.21, 0.12), dusk);
+        waterBody += sssCol * (sssFactor * 0.36 + sssSide) * (1.0 - uOvercast * 0.75) * (1.0 - uNight * 0.85);
 
-        // Reflect the real Rayleigh/Mie sky (+ volumetric clouds when close / not in fast aerial transit!)
+        // Reflect the real Rayleigh/Mie sky + volumetric clouds out to dist < 520.0
         vec3 reflSky = computeAtmosphere(R, L, uOvercast, uNight);
-        if (uFastOcean < 0.5 && dist < 240.0) {
-          reflSky = sampleFastClouds(R, L, uCoverage, uTime, uOvercast, uNight, reflSky);
+        if (uFastOcean < 0.5 && dist < 520.0) {
+          float cloudFadeDist = 1.0 - smoothstep(380.0, 520.0, dist);
+          vec3 cloudRefl = sampleFastClouds(R, L, uCoverage, uTime, uOvercast, uNight, reflSky);
+          reflSky = mix(reflSky, cloudRefl, cloudFadeDist);
         }
 
-        // Seamless exact FogExp2 factor matching scene.fog so reflections & ocean melt cleanly into horizon/fog!
-        float effFogDens = max(uFogDensity, mix(0.0014, 0.0032, uOvercast));
-        float fogAmt = clamp(1.0 - exp(-pow(dist * effFogDens, 2.0)), 0.0, 1.0);
-
-        // REAL-TIME PLANAR MIRROR REFLECTION of 3D geometry ABOVE the Black Sea (alpha-masked!)
+        // REAL-TIME PLANAR MIRROR REFLECTION of 3D coastline/mountain/city geometry (alpha-feathered!)
         // Un-premultiply RGB by alpha to eliminate dark bilinear silhouette halos, and attenuate near fog/horizon!
         if (uHasReflMap > 0.5 && fogAmt < 0.94) {
           vec4 reflClip = uReflMatrix * vec4(vWorldPos, 1.0);
@@ -592,19 +626,19 @@ export function createOceanMaterial(skyUniforms, shoreBounds) {
           }
         }
 
-        // Balanced crisp Fresnel reflection (rich dark water body + clear hill/cloud mirror!)
-        float reflStr = clamp(0.15 + fresnel * 0.68, 0.0, 0.84);
-        vec3 col = mix(waterBody, reflSky * 0.78, reflStr);
+        // Balanced crisp Fresnel reflection (rich dark Karadeniz body + vivid hill/cloud mirror)
+        float reflStr = clamp(0.15 + fresnel * 0.70, 0.0, 0.85);
+        vec3 col = mix(waterBody, reflSky * 0.80, reflStr);
 
         // Dual-lobe solar specular sparkle (broad sheen + sharp diamond glints)
         vec3 H = normalize(L + V);
         float ndh = max(dot(N, H), 0.0);
-        vec3 sunCol = mix(vec3(1.0, 0.95, 0.86), vec3(1.25, 0.54, 0.22), dusk);
-        sunCol = mix(sunCol, vec3(0.55, 0.72, 1.0) * 0.42, uNight);
-        float specBroad = pow(ndh, 58.0) * 0.18;
-        float specSharp = pow(ndh, 480.0) * 2.6;
-        float specSparkle = pow(ndh, 1300.0) * 5.2;
-        col += sunCol * (specBroad + specSharp + specSparkle) * (0.35 + 0.65 * clamp(L.y * 2.4, 0.0, 1.0)) * (1.0 - uOvercast * 0.90);
+        vec3 sunCol = mix(vec3(1.0, 0.95, 0.86), vec3(1.28, 0.56, 0.22), dusk);
+        sunCol = mix(sunCol, vec3(0.58, 0.74, 1.0) * 0.44, uNight);
+        float specBroad = pow(ndh, 58.0) * 0.20;
+        float specSharp = pow(ndh, 480.0) * 2.8;
+        float specSparkle = pow(ndh, 1320.0) * 5.6;
+        col += sunCol * (specBroad + specSharp + specSparkle) * sunLift * (1.0 - uOvercast * 0.90);
 
         // Subtle, clean lacy foam strictly in the water right along real shorelines (never washing onto beaches!)
         if (uHasShoreMap > 0.5 && shoreTight > 0.12 && shoreTight < 0.78) {
@@ -620,18 +654,18 @@ export function createOceanMaterial(skyUniforms, shoreBounds) {
           col = mix(col, foamCol, foamMask);
         }
 
-        // Subtle open-sea whitecaps when wind/waves are stronger
-        if (uWaveScale > 0.85 && uFastOcean < 0.5 && dist < 190.0) {
+        // Wind-reactive open-sea whitecaps smoothly fading out to dist = 320.0
+        if (uWaveScale > 0.85 && uFastOcean < 0.5 && dist < 320.0) {
           float capNoise = fbm2(p * 0.55 + vec2(uTime * 0.35, uTime * 0.14));
-          float cap = smoothstep(0.78, 0.94, vCrest * 0.62 + capNoise * 0.58) * (uWaveScale - 0.75) * 0.42;
-          cap *= (1.0 - smoothstep(100.0, 420.0, dist));
-          col = mix(col, vec3(0.86, 0.93, 0.96), clamp(cap, 0.0, 0.36));
+          float cap = smoothstep(0.76, 0.93, vCrest * 0.62 + capNoise * 0.58) * (uWaveScale - 0.75) * 0.44;
+          cap *= (1.0 - smoothstep(140.0, 320.0, dist));
+          vec3 capCol = mix(vec3(0.86, 0.93, 0.96), vec3(0.92, 0.80, 0.72), dusk * 0.45);
+          capCol = mix(capCol, vec3(0.62, 0.67, 0.70), uOvercast * 0.72);
+          capCol = mix(capCol, vec3(0.22, 0.29, 0.38), uNight * 0.82);
+          col = mix(col, capCol, clamp(cap, 0.0, 0.38));
         }
 
         // Seamless aerial perspective melting the vast ocean into the EXACT scene fog & horizon sky color
-        vec3 hazeDir = normalize(vec3(vWorldPos.x - cameraPosition.x, 0.02, vWorldPos.z - cameraPosition.z));
-        vec3 horizonCol = computeAtmosphere(hazeDir, L, uOvercast, uNight);
-        vec3 targetFogCol = mix(horizonCol, uFogColor, clamp(uOvercast * 0.85 + uNight * 0.70 + smoothstep(0.008, 0.06, uFogDensity) * 0.95, 0.0, 1.0));
         col = mix(col, targetFogCol, fogAmt);
 
         gl_FragColor = vec4(col, 1.0);

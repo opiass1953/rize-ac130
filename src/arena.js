@@ -1,6 +1,6 @@
 import * as THREE from 'three';
 import { ARENA, LOBBY, PLAYER } from './config.js?v=2';
-import { applyEnhancedGroundMaterials } from './textures.js?v=4';
+import { applyEnhancedGroundMaterials } from './textures.js?v=5';
 
 /**
  * 100% REAL BLENDER BUILDINGS + TRUE GROUND RAYCAST + SOLID WALL COLLISIONS + INTERACTIVE DOORS!
@@ -669,6 +669,7 @@ export function createArena(scene, physics) {
       };
       destructibles.push(entry);
       destructibleById.set(id, entry);
+      obj.userData._entry = entry;
       if (isInterior) interiorEntries.push(entry);
       if (bKey) buildings[bKey].entries.push(entry);
       liftMosqueInterior(entry);
@@ -706,6 +707,68 @@ export function createArena(scene, physics) {
         meshes: zMeshes,
       });
     }
+  }
+
+  function registerExtraBuildingMesh(bKey, mesh, isRoof = true) {
+    const b = bKey ? buildings[bKey] : null;
+    if (!b || !mesh) return null;
+    mesh.updateWorldMatrix(true, false);
+    const cBox = new THREE.Box3().setFromObject(mesh);
+    const cCenter = cBox.getCenter(new THREE.Vector3());
+    const cSize = cBox.getSize(new THREE.Vector3());
+    const heightAboveFloor = Math.max(0, cCenter.y - b.floorY);
+    const mat = Array.isArray(mesh.material) ? mesh.material[0] : mesh.material;
+    const origColor = mat?.color ? mat.color.clone() : new THREE.Color('#a0998d');
+    const id = `b_${nextId++}`;
+    const entry = {
+      id,
+      mesh,
+      buildingId: bKey,
+      basePos: cCenter.clone(),
+      size: cSize.clone(),
+      origPos: mesh.position.clone(),
+      origQuat: mesh.quaternion.clone(),
+      origScale: mesh.scale.clone(),
+      isGroupChild: false,
+      rubbleDrop: Math.max(0.02, heightAboveFloor * 0.94),
+      rubbleYaw: (Math.random() - 0.5) * 0.28,
+      rubbleTilt: (Math.random() - 0.5) * 0.24,
+      rubbleScaleY: 0.14 + Math.random() * 0.10,
+      hp: 105,
+      maxHp: 105,
+      intact: true,
+      isFloor: false,
+      isProp: false,
+      isRoof: Boolean(isRoof),
+      isInterior: false,
+      origColor,
+      origSharedMat: mesh.material,
+      _matCloned: false,
+      inCutawayZone: false,
+      debrisColor: origColor.getHex(),
+    };
+    mesh.userData._bKey = bKey;
+    mesh.userData._entry = entry;
+    destructibles.push(entry);
+    destructibleById.set(id, entry);
+    b.entries.push(entry);
+    blockerMeshes.push(mesh);
+
+    const zone = interiorZones.find((z) => z.id === bKey);
+    if (zone) {
+      if (!entry._matCloned && !Array.isArray(mesh.material) && mesh.material) {
+        mesh.material = mesh.material.clone();
+        entry.origSharedMat = mesh.material;
+        entry._matCloned = true;
+      }
+      entry.inCutawayZone = true;
+      zone.meshes.push(entry);
+    }
+    return entry;
+  }
+
+  function shouldShowInterior(e, b, camPos) {
+    return currentArea === 'arena' && (!b || b.collapsing || b.collapsed || (camPos && Math.abs(camPos.x - b.cx) < b.hw + 0.95 && Math.abs(camPos.z - b.cz) < b.hd + 0.95));
   }
 
   function ensureUniqueMaterial(e) {
@@ -997,16 +1060,27 @@ export function createArena(scene, physics) {
     losRay.near = 0.008;
     losRay.far = len;
     const candidates = [];
+    const hidden = [];
     for (let i = 0; i < blockerMeshes.length; i++) {
       const m = blockerMeshes[i];
-      if (!m.visible) continue;
+      if (m.userData._entry && !m.userData._entry.intact) continue;
       const bKey = m.userData._bKey;
       if (bKey && buildings[bKey]?.collapsed) continue;
+      if (!m.visible) {
+        hidden.push(m);
+        m.visible = true;
+      }
       candidates.push(m);
     }
-    if (candidates.length === 0) return null;
-    const hits = losRay.intersectObjects(candidates, false);
-    return hits.length > 0 ? hits[0].point : null;
+    let hitPoint = null;
+    if (candidates.length > 0) {
+      const hits = losRay.intersectObjects(candidates, false);
+      if (hits.length > 0) hitPoint = hits[0].point;
+    }
+    for (let i = 0; i < hidden.length; i++) {
+      hidden[i].visible = false;
+    }
+    return hitPoint;
   }
 
   function hasClearSkyLOS(fromPos, toPos) {
@@ -1250,7 +1324,7 @@ export function createArena(scene, physics) {
       for (let i = 0; i < interiorEntries.length; i++) {
         const e = interiorEntries[i];
         const b = e.buildingId ? buildings[e.buildingId] : null;
-        e.mesh.visible = e.intact && currentArea === 'arena' && (!b || b.collapsing || b.collapsed || (focusPos && Math.abs(focusPos.x - b.cx) < b.hw + 0.95 && Math.abs(focusPos.z - b.cz) < b.hd + 0.95));
+        e.mesh.visible = e.intact && shouldShowInterior(e, b, focusPos);
       }
     }
     if (lobbyPulse > 0) { lobbyPulse = Math.max(0, lobbyPulse - dt * 0.85); lobbyWallVis.children.forEach((m) => { m.material.opacity = lobbyPulse; m.visible = lobbyPulse > 0.002; }); }
@@ -1341,6 +1415,8 @@ export function createArena(scene, physics) {
     getNearestDoorPrompt, toggleNearestDoor, openNearestDoor, setDoorState,
     setNightBoost,
     addVirtualLight: addInteriorLight,
-    getBuildingStates, isInsideBuilding, applyBlast, destroyByIds, resetArena, update,
+    getBuildingStates, getBuildingsMap: () => buildings, getTreesMap: () => trees,
+    shouldShowInterior, registerExtraBuildingMesh,
+    isInsideBuilding, applyBlast, destroyByIds, resetArena, update,
   };
 }

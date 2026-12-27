@@ -5,7 +5,7 @@
   <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no, viewport-fit=cover" />
   <title>Rize AC-130 Avı</title>
   <link rel="icon" type="image/svg+xml" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect width='32' height='32' rx='8' fill='%230b131c'/%3E%3Cpath d='M10 8h12l-2 16a2 2 0 0 1-2 2h-4a2 2 0 0 1-2-2L10 8z' fill='%23b91c1c' stroke='%23e2f5ee' stroke-width='2'/%3E%3C/svg%3E" />
-  <link rel="stylesheet" href="./styles.css?v=26" />
+  <link rel="stylesheet" href="./styles.css?v=27" />
   <script type="importmap">
     {
       "imports": {
@@ -18,14 +18,17 @@
 <body>
   <div id="canvas-container"></div>
 
-  <!-- Suppression (Baskı / Patlama Şoku) & Low-HP Vignette -->
+  <!-- Suppression (Baskı / Patlama Şoku) & Atmospheric Overlays -->
   <div id="suppression-overlay"></div>
   <div id="lowhp-overlay"></div>
   <div id="flir-flash-overlay"></div>
   <div id="lightning-overlay"></div>
   <div id="rain-droplets-overlay"></div>
+
+  <!-- Performance & Tactical Navigation Strip -->
   <div id="fps-counter" class="fps-counter hidden">60 FPS</div>
   <div id="compass-bar" class="compass-bar glass hidden">
+    <div class="compass-notch"></div>
     <div class="compass-track" id="compass-track"></div>
     <div class="compass-marker" id="compass-ac-marker" title="AC-130 Yönü">▼</div>
     <div class="compass-deg" id="compass-deg">K 000°</div>
@@ -34,9 +37,10 @@
   <div id="fps-dot" class="hidden"></div>
   <div id="threat-arc" class="hidden"><i></i></div>
 
-  <!-- Yükleme Ekranı -->
+  <!-- Yükleme Ekranı (Taktik Rize Görev Brifingi) -->
   <div id="loader">
     <div class="loader-card">
+      <div class="loader-kicker"><span class="live-dot"></span>HAREKAT HAZIRLIĞI · RİZE</div>
       <div class="loader-title">Rize AC-130 Avı</div>
       <div class="loader-sub" id="loader-status">Hazırlanıyor...</div>
       <div class="progress-track"><div class="progress-bar" id="progress-bar"></div></div>
@@ -45,10 +49,10 @@
   </div>
 
   <!-- Ses Aç/Kapa & Ayarlar -->
-  <button id="settings-btn" class="glass settings-btn" type="button" title="Ayarlar [O]">⚙️</button>
-  <button id="mute-btn" class="glass mute-btn" type="button" title="Sesi Aç/Kapat">🔊</button>
+  <button id="settings-btn" class="glass settings-btn" type="button" title="Ayarlar [O]" aria-label="Ayarlar">⚙️</button>
+  <button id="mute-btn" class="glass mute-btn" type="button" title="Sesi Aç/Kapat" aria-label="Sesi Aç/Kapat">🔊</button>
 
-  <!-- Ayarlar Paneli (Ses / Oyun / Grafik Sekmeleri) -->
+  <!-- Ayarlar Paneli (Ses / Oyun / Grafik / Kontroller) -->
   <div id="settings-modal" class="settings-overlay hidden" role="dialog" aria-modal="true" aria-label="Ayarlar">
     <div class="settings-card glass">
       <div class="settings-head">
@@ -78,7 +82,7 @@
         </label>
 
         <label class="vol-row">
-          <div class="vol-label"><span>Silahlar & Patlamalar</span><strong id="vol-weapons-val">%100</strong></div>
+          <div class="vol-label"><span>Silahlar &amp; Patlamalar</span><strong id="vol-weapons-val">%100</strong></div>
           <input id="vol-weapons" type="range" min="0" max="100" step="1" value="100" />
         </label>
 
@@ -88,7 +92,7 @@
         </label>
 
         <label class="vol-row">
-          <div class="vol-label"><span>Efektler & Arayüz</span><strong id="vol-sfx-val">%100</strong></div>
+          <div class="vol-label"><span>Efektler &amp; Arayüz</span><strong id="vol-sfx-val">%100</strong></div>
           <input id="vol-sfx" type="range" min="0" max="100" step="1" value="100" />
         </label>
 
@@ -156,7 +160,7 @@
           <span>FPS sayacını göster</span>
         </label>
 
-        <div id="render-backend-info" style="font-size:11px;opacity:.75;padding-top:6px;">Render: algılanıyor...</div>
+        <div id="render-backend-info" class="render-info">Render: algılanıyor...</div>
       </div>
 
       <div id="stab-keys" class="settings-body hidden">
@@ -186,77 +190,92 @@
     </div>
   </div>
 
-  <!-- Karakter Oluşturma & Nick Ekranı -->
+  <!-- Karakter Oluşturma & Nick Ekranı (Karakter Stüdyosu) -->
   <div id="entry-modal" class="entry-overlay">
     <div class="entry-card glass">
-      <div class="entry-badge">TUR BAZLI ÇOK OYUNCULU</div>
-      <h1>Rize AC-130 Avı</h1>
-      <p class="entry-sub">Çay Bardağı terasında toplan, AC-130J gelmeden Şeyh Camii, Huzur Restaurant, Çayhan Cafe, Çarşı, Ziraat ve Belediye binalarına saklan!</p>
-
-      <div class="form-group">
-        <label for="nick-input">Oyuncu Adı (Nick)</label>
-        <input id="nick-input" type="text" maxlength="16" placeholder="Örn. LazUşaği53" />
+      <div class="entry-head">
+        <div class="entry-badge"><span class="live-dot"></span>TUR BAZLI ÇOK OYUNCULU</div>
+        <h1>Rize AC-130 Avı</h1>
+        <p class="entry-sub">Çay Bardağı terasında toplan, AC-130J gelmeden Şeyh Camii, Huzur Restaurant, Çayhan Cafe, Çarşı, Ziraat ve Belediye binalarına saklan!</p>
       </div>
 
-      <div class="form-group">
-        <label>Cilt Tonu</label>
-        <div id="skin-swatches" class="swatch-row"></div>
-      </div>
-
-      <div class="form-group">
-        <label>Mont / Kıyafet Rengi</label>
-        <div id="jacket-swatches" class="swatch-row"></div>
-      </div>
-
-      <div class="form-group">
-        <label>Pantolon Rengi</label>
-        <div id="pants-swatches" class="swatch-row"></div>
-      </div>
-
-      <div class="form-group">
-        <label>Ayakkabı Rengi</label>
-        <div id="shoe-swatches" class="swatch-row"></div>
-      </div>
-
-      <div class="form-row-2">
+      <div class="entry-section">
+        <div class="section-label"><span>01</span> KİMLİK</div>
         <div class="form-group">
-          <label for="hair-style-select">Saç Modeli</label>
-          <select id="hair-style-select"></select>
-        </div>
-        <div class="form-group">
-          <label for="beard-select">Sakal / Bıyık</label>
-          <select id="beard-select"></select>
+          <label for="nick-input">Oyuncu Adı (Nick)</label>
+          <input id="nick-input" type="text" maxlength="16" placeholder="Örn. LazUşaği53" />
         </div>
       </div>
 
-      <div class="form-group">
-        <label>Saç / Sakal Rengi</label>
-        <div id="hair-color-swatches" class="swatch-row"></div>
-      </div>
-
-      <div class="form-row-2">
+      <div class="entry-section">
+        <div class="section-label"><span>02</span> KIYAFET &amp; RENKLER</div>
         <div class="form-group">
-          <label for="hat-select">Şapka / Aksesuar</label>
-          <select id="hat-select"></select>
+          <label>Cilt Tonu</label>
+          <div id="skin-swatches" class="swatch-row"></div>
         </div>
+
         <div class="form-group">
-          <label for="backpack-select">Sırt Çantası / Ekipman</label>
-          <select id="backpack-select"></select>
+          <label>Mont / Kıyafet Rengi</label>
+          <div id="jacket-swatches" class="swatch-row"></div>
+        </div>
+
+        <div class="form-group">
+          <label>Pantolon Rengi</label>
+          <div id="pants-swatches" class="swatch-row"></div>
+        </div>
+
+        <div class="form-group">
+          <label>Ayakkabı Rengi</label>
+          <div id="shoe-swatches" class="swatch-row"></div>
         </div>
       </div>
 
-      <div class="form-group">
-        <label for="server-input">Multiplayer Sunucu Adresi <span class="opt">(boşsa bulut sunucuya bağlanır)</span></label>
-        <input id="server-input" type="text" placeholder="wss://rize-ac130-ws.opiass1953.workers.dev/ws" />
+      <div class="entry-section">
+        <div class="section-label"><span>03</span> SAÇ &amp; EKİPMAN</div>
+        <div class="form-row-2">
+          <div class="form-group">
+            <label for="hair-style-select">Saç Modeli</label>
+            <select id="hair-style-select"></select>
+          </div>
+          <div class="form-group">
+            <label for="beard-select">Sakal / Bıyık</label>
+            <select id="beard-select"></select>
+          </div>
+        </div>
+
+        <div class="form-group">
+          <label>Saç / Sakal Rengi</label>
+          <div id="hair-color-swatches" class="swatch-row"></div>
+        </div>
+
+        <div class="form-row-2">
+          <div class="form-group">
+            <label for="hat-select">Şapka / Aksesuar</label>
+            <select id="hat-select"></select>
+          </div>
+          <div class="form-group">
+            <label for="backpack-select">Sırt Çantası / Ekipman</label>
+            <select id="backpack-select"></select>
+          </div>
+        </div>
       </div>
 
-      <button id="enter-lobby-btn" class="primary-btn">Çay Bardağı Lobisine Gir</button>
+      <div class="entry-section">
+        <div class="section-label"><span>04</span> BULUT BAĞLANTI</div>
+        <div class="form-group">
+          <label for="server-input">Multiplayer Sunucu Adresi <span class="opt">(boşsa bulut sunucuya bağlanır)</span></label>
+          <input id="server-input" type="text" placeholder="wss://rize-ac130-ws.opiass1953.workers.dev/ws" />
+        </div>
+      </div>
+
+      <button id="enter-lobby-btn" class="primary-btn entry-cta">Çay Bardağı Lobisine Gir</button>
     </div>
 
     <!-- Canlı 3B Karakter Önizleme Alanı (360° Döndürülebilir) -->
     <div id="preview-stage" class="preview-stage">
       <div class="preview-footer glass">
         <span id="preview-nick-badge" class="preview-nick">Oyuncu53</span>
+        <span class="preview-sep"></span>
         <div class="preview-btns">
           <button id="preview-front-btn" type="button" class="preview-mini-btn active">Ön</button>
           <button id="preview-back-btn" type="button" class="preview-mini-btn">Arka</button>
@@ -269,9 +288,15 @@
   <!-- LOBİ HUD -->
   <div id="lobby-hud" class="hidden">
     <div class="lobby-top glass">
-      <div>
+      <div class="lobby-brand">
         <div class="hud-kicker">LOBİ · ÇAY BARDAĞI MEYDANI</div>
-        <div class="lobby-conn"><span id="lobby-conn-dot" class="conn-dot"></span><span id="lobby-conn-badge">Yerel Mod (Botlarla)</span> <span id="lobby-clock" class="lobby-clock"></span></div>
+        <div class="lobby-conn">
+          <span class="conn-chip">
+            <span id="lobby-conn-dot" class="conn-dot"></span>
+            <span id="lobby-conn-badge">Yerel Mod (Botlarla)</span>
+          </span>
+          <span id="lobby-clock" class="lobby-clock"></span>
+        </div>
       </div>
       <div class="lobby-actions">
         <select id="role-pref" title="Test rol tercihi">
@@ -295,7 +320,7 @@
     </div>
 
     <div class="lobby-players glass">
-      <div class="lp-title">LOBİDEKİ OYUNCULAR <span id="lobby-count">1</span></div>
+      <div class="lp-title"><span>LOBİDEKİ OYUNCULAR</span> <span id="lobby-count">1</span></div>
       <div id="lobby-players-list"></div>
     </div>
 
@@ -319,7 +344,7 @@
   <!-- SAKLANAN (SURVIVOR) HUD -->
   <div id="survivor-hud" class="hidden">
     <div class="surv-top glass">
-      <div>
+      <div class="surv-phase-block">
         <div class="hud-kicker" id="phase-label">AC-130 KALKIYOR — SAKLAN!</div>
         <div class="surv-timer" id="phase-timer">34s</div>
       </div>
@@ -328,6 +353,7 @@
         <span>HAYATTA</span>
         <strong id="alive-count">5/5</strong>
       </div>
+      <div class="surv-divider"></div>
       <div class="surv-stat fuel-mini">
         <span>AC-130 YAKIT</span>
         <div class="mini-bar"><div id="fuel-mini-fill"></div></div>
@@ -337,7 +363,7 @@
     <!-- Taktik Rize Mini Harita / Radar (7 iç mekan + AC-130 yönü + patlama pingleri!) -->
     <div class="radar-wrap glass">
       <canvas id="radar-canvas" width="164" height="164"></canvas>
-      <div class="radar-label">RİZE RADAR</div>
+      <div class="radar-label"><span class="live-dot"></span>RİZE RADAR</div>
     </div>
 
     <div class="surv-bottom glass">
@@ -348,6 +374,7 @@
         </div>
         <strong id="hp-text">100 HP</strong>
       </div>
+      <div class="surv-v-sep"></div>
       <div id="stance-badge" class="stance-badge">AYAKTA</div>
       <div id="cover-badge" class="cover-badge">AÇIK ALANDA!</div>
     </div>
@@ -422,17 +449,22 @@
     </div>
   </div>
 
-  <!-- AUTHENTIC AC-130J FLIR / CRT TELEMETRY HUD (COD4 "Death From Above" Style!) -->
+  <!-- AUTHENTIC AC-130J FLIR / MFD TELEMETRY HUD -->
   <div id="gunner-hud" class="hidden">
     <div id="transit-notice" class="transit-banner glass hidden">
       <div>RİZE-ARTVİN HAVALİMANI’NDAN KALKIŞ · <strong id="transit-cam-name">EO/IR TOPÇU KAMERASI</strong></div>
       <span>Şehre varış: <strong id="transit-eta">34s</strong> · Silahlar şehre girince açılır</span>
     </div>
 
-    <!-- Minimal Military CRT Typography Overlay -->
+    <!-- MFD Optical Corner Brackets & CRT Telemetry Overlay -->
     <div id="flir-hud-layer" class="flir-hud">
+      <div class="mfd-corner tl" aria-hidden="true"></div>
+      <div class="mfd-corner tr" aria-hidden="true"></div>
+      <div class="mfd-corner bl" aria-hidden="true"></div>
+      <div class="mfd-corner br" aria-hidden="true"></div>
+
       <div class="flir-tl">
-        <div>0 &nbsp; A-G &nbsp; MAN &nbsp; <span id="gunner-zoom-mode">WIDE</span></div>
+        <div class="mfd-chip">0 &nbsp; A-G &nbsp; MAN &nbsp; <span id="gunner-zoom-mode">WIDE</span></div>
         <div>RAY</div>
         <div id="flir-ff">FF 30</div>
         <div>LIR</div>
@@ -440,7 +472,7 @@
       </div>
 
       <div class="flir-tr">
-        <div><span id="flir-hdg">155</span> &nbsp;&nbsp;&nbsp; 7651</div>
+        <div class="mfd-chip"><span id="flir-hdg">155</span> &nbsp;&nbsp; 7651</div>
         <div><span id="flir-agl">5089</span> AGL · <span id="flir-elv">ELV -28°</span></div>
         <div id="flir-coords" class="flir-coords">41°01'19"N 40°31'16"E</div>
         <div id="flir-grid" class="flir-coords">SEC B2 · <span id="flir-tof">TOF 0.8s</span></div>
@@ -455,7 +487,7 @@
           <span>ISI</span>
           <span class="flir-bat heat"><i id="heat-bar-fill"></i></span>
         </div>
-        <div>TGT: <strong id="gunner-alive">5</strong></div>
+        <div class="mfd-tgt">TGT: <strong id="gunner-alive">5</strong></div>
       </div>
 
       <div class="flir-rail">
@@ -478,9 +510,9 @@
       <div id="streak-banner" class="streak-banner hidden">ÇİFT İMHA!</div>
 
       <div class="flir-bl">
-        <div id="wpn-30-card" class="flir-wpn active">[1] 30 mm &nbsp;<strong id="ammo-30">120</strong></div>
-        <div id="wpn-105-card" class="flir-wpn">[2] 105 mm &nbsp;<strong id="ammo-105">14</strong></div>
-        <button id="flare-hud-btn" type="button" class="flir-flare-btn">[F] FLARE &nbsp;<strong id="flare-status">RDY</strong></button>
+        <div id="wpn-30-card" class="flir-wpn active"><span class="wpn-key">[1]</span> 30 mm <strong id="ammo-30">120</strong></div>
+        <div id="wpn-105-card" class="flir-wpn"><span class="wpn-key">[2]</span> 105 mm <strong id="ammo-105">14</strong></div>
+        <button id="flare-hud-btn" type="button" class="flir-flare-btn">[F] FLARE <strong id="flare-status">RDY</strong></button>
       </div>
 
       <div id="missile-warn" class="missile-warn hidden">⚠ FÜZE GELİYOR — [F] FLARE AT!</div>
@@ -492,7 +524,7 @@
 
       <div class="flir-br">
         <div id="ac-hull-row" class="ac-hull">GÖVDE <i class="hull-pip on"></i><i class="hull-pip on"></i><i class="hull-pip on"></i></div>
-        <div>YAKIT <strong id="gunner-fuel-pct">%100</strong></div>
+        <div class="mfd-fuel">YAKIT <strong id="gunner-fuel-pct">%100</strong></div>
         <div id="gunner-timer">1:20</div>
       </div>
     </div>
@@ -521,7 +553,7 @@
 
   <!-- İZLEYİCİ KAMERASI BARI (Elenen saklananlar için) -->
   <div id="spectate-banner" class="spectate-banner glass hidden">
-    <span>İZLENİYOR: <strong id="spectate-name">—</strong></span>
+    <span><span class="live-dot cyan"></span>İZLENİYOR: <strong id="spectate-name">—</strong></span>
     <span class="spec-hint">[Q / E veya Sol/Sağ Tık] Değiştir</span>
   </div>
 
@@ -564,6 +596,6 @@
     </div>
   </div>
 
-  <script type="module" src="./src/game.js?v=74"></script>
+  <script type="module" src="./src/game.js?v=75"></script>
 </body>
 </html>

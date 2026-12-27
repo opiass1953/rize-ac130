@@ -655,3 +655,40 @@ body.is-mobile #pointer-lock-hint {
   body.is-mobile .settings-btn { bottom: 12px; right: 54px; width: 36px; height: 36px; }
   body.is-mobile .interact-prompt { bottom: 196px; font-size: 0.76rem; }
 }
+
+/* ===== v63 POLISH: RELOAD ARC, KILL STREAK BANNER, SPECTATOR & WARNINGS ===== */
+.reload-ring {
+  position: absolute; top: 50%; left: 50%; width: 88px; height: 88px;
+  transform: translate(-50%, -50%); pointer-events: none;
+}
+.streak-banner {
+  position: fixed; top: 58%; left: 50%; transform: translateX(-50%);
+  z-index: 36; pointer-events: none;
+  font-family: "Consolas", "Courier New", monospace;
+  font-size: 1.45rem; font-weight: 900; letter-spacing: 0.14em;
+  color: #fde047;
+  text-shadow: 0 0 18px rgba(245, 158, 11, 0.92), 0 2px 6px rgba(0,0,0,0.95);
+  animation: streakPop 0.28s cubic-bezier(0.2, 1.4, 0.35, 1) forwards;
+}
+@keyframes streakPop {
+  from { opacity: 0; transform: translateX(-50%) scale(0.65); }
+  to { opacity: 1; transform: translateX(-50%) scale(1.0); }
+}
+.spectate-banner {
+  position: fixed; bottom: 82px; left: 50%; transform: translateX(-50%);
+  z-index: 32; pointer-events: none;
+  padding: 7px 18px; border-radius: 999px;
+  display: flex; align-items: center; gap: 12px;
+  font-size: 0.82rem; color: #e2e8f0; border-color: rgba(56, 189, 248, 0.45);
+}
+.spectate-banner strong { color: #7dd3fc; }
+.spec-hint { font-size: 0.72rem; color: var(--muted); }
+.fuel-low {
+  color: #f87171 !important;
+  animation: dangerPulse 0.45s ease-in-out infinite alternate;
+}
+.hull-critical {
+  color: #fca5a5 !important;
+  text-shadow: 0 0 10px rgba(239, 68, 68, 0.9) !important;
+  animation: dangerPulse 0.42s ease-in-out infinite alternate;
+}

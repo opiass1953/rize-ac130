@@ -2,9 +2,9 @@ import { SERVER_URL, BOT_NAMES, CHARACTER_OPTIONS, LOBBY, ARENA, MATCH } from '.
 
 /**
  * Unified Multiplayer Network Layer:
- * - Auto-connects to local/LAN pure-Python WebSocket server (`ws://<host>:3001`) with graceful bot fallback!
- * - Also supports deployed Render Socket.IO servers (`https://...` via `?server=URL` or entry modal).
- * - Syncs poses (with prone/crouch/speed), doors, shots, impacts, collapses, crushed tags, and AC-130 orbitAngle!
+ * - Connects to Cloudflare Workers + SQLite Durable Object WebSocket (`wss://...workers.dev/ws`) with graceful bot fallback!
+ * - Also supports custom WebSocket / local servers via `?server=URL` or entry modal.
+ * - Syncs poses (with prone/crouch/speed), doors, shots, impacts, collapses, crushed tags, Igla/flare events & AC-130 orbitAngle!
  */
 export function createNetwork(callbacks) {
   const params = new URLSearchParams(window.location.search);

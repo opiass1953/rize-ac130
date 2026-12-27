@@ -14,7 +14,7 @@ import { createCharacterMesh } from './character.js?v=3';
 import { createPhysicsFX } from './physics.js?v=11';
 import { createAC130 } from './ac130.js?v=8';
 import { createArena } from './arena.js?v=25';
-import { createNetwork } from './network.js?v=8';
+import { createNetwork } from './network.js?v=9';
 import { sfx } from './audio.js?v=11';
 import { buildIglaMesh, createFlareSalvoFX, createIglaMissileFX } from './igla.js?v=2';
 
@@ -105,6 +105,12 @@ const gunnerCrosshair = document.getElementById('gunner-crosshair');
 const flirStatusEl = document.getElementById('flir-status');
 const gunnerAliveEl = document.getElementById('gunner-alive');
 const hitmarkerEl = document.getElementById('hitmarker');
+const reloadRingEl = document.getElementById('reload-ring');
+const reloadRingFg = document.getElementById('reload-ring-fg');
+const streakBannerEl = document.getElementById('streak-banner');
+const spectateBannerEl = document.getElementById('spectate-banner');
+const spectateNameEl = document.getElementById('spectate-name');
+const acHullRowEl = document.getElementById('ac-hull-row');
 const pointerLockHint = document.getElementById('pointer-lock-hint');
 const mobileControlsEl = document.getElementById('mobile-controls');
 const mobileSurvActions = document.getElementById('mobile-surv-actions');
@@ -491,6 +497,27 @@ let transitElapsed = 0; // TRUE 60 FPS continuous transit clock (eliminates 10 H
 const radarPings = [];
 const prevAliveMap = new Map();
 const crushedIds = new Set();
+let killStreak = 0;
+let lastKillAt = 0;
+let streakTimer = 0;
+let spectateIdx = 0;
+
+// Subtle golden coastal dust motes drifting across Çay Bardağı Lobby terrace!
+const lobbyMoteCount = 44;
+const lobbyMotePos = new Float32Array(lobbyMoteCount * 3);
+for (let i = 0; i < lobbyMoteCount; i++) {
+  lobbyMotePos[i * 3 + 0] = LOBBY.center.x + (Math.random() - 0.5) * 0.90;
+  lobbyMotePos[i * 3 + 1] = LOBBY.floorY + 0.01 + Math.random() * 0.24;
+  lobbyMotePos[i * 3 + 2] = LOBBY.center.z + (Math.random() - 0.5) * 0.65;
+}
+const lobbyMoteGeo = new THREE.BufferGeometry();
+lobbyMoteGeo.setAttribute('position', new THREE.BufferAttribute(lobbyMotePos, 3));
+const lobbyMotes = new THREE.Points(
+  lobbyMoteGeo,
+  new THREE.PointsMaterial({ color: '#ffe8b8', size: 0.0085, transparent: true, opacity: 0.52, depthWrite: false })
+);
+lobbyMotes.userData._thermalSkip = true;
+scene.add(lobbyMotes);
 
 // Gunner 3D blast-radius ground ring indicator (razor-thin even in NARO zoom!)
 const blastRingGeo = new THREE.RingGeometry(0.985, 1.0, 64);
@@ -787,6 +814,18 @@ const net = createNetwork({
           sfx.playKillConfirm();
           hitmarkerTimer = 0.42;
           hitmarkerKill = true;
+          const nowS = performance.now() * 0.001;
+          killStreak = (nowS - lastKillAt <= 7.0) ? (killStreak + 1) : 1;
+          lastKillAt = nowS;
+          if (killStreak >= 2 && streakBannerEl) {
+            const labels = { 2: 'ÇİFT İMHA!', 3: 'ÜÇLÜ İMHA!', 4: 'KATLİAM!' };
+            streakBannerEl.textContent = labels[killStreak] || 'HAVA HÂKİMİYETİ!';
+            streakBannerEl.classList.remove('hidden');
+            streakBannerEl.style.animation = 'none';
+            void streakBannerEl.offsetWidth;
+            streakBannerEl.style.animation = '';
+            streakTimer = 2.6;
+          }
         } else if (p.id === gameState.myId) sfx.playDamageHit();
       }
       prevAliveMap.set(p.id, p.alive);
@@ -953,6 +992,9 @@ function handlePhaseTransition(phase) {
     thermalMode = 'whitehot'; thermalCharge = 1.0; thermalCooldown = 0;
     transitCamIdx = 0; manualTransitCam = false; gunnerZoomLevel = 0; activeWeapon = '30mm';
     gunnerAimOffset.set(0, 0);
+    killStreak = 0; lastKillAt = 0; streakTimer = 0; spectateIdx = 0;
+    if (streakBannerEl) streakBannerEl.classList.add('hidden');
+    if (spectateBannerEl) spectateBannerEl.classList.add('hidden');
     suppression = 0;
     roleBanner.classList.add('hidden');
     roundEndModal.classList.add('hidden');
@@ -1138,6 +1180,8 @@ function updateHUD() {
   const fuelPct = Math.round((gameState.fuel / Math.max(1, gameState.fuelMax)) * 100);
   fuelMiniFill.style.width = `${fuelPct}%`;
   gunnerFuelPct.textContent = `%${fuelPct}`;
+  gunnerFuelPct.classList.toggle('fuel-low', fuelPct <= 25);
+  if (acHullRowEl) acHullRowEl.classList.toggle('hull-critical', (gameState.ac130Hp ?? 3) === 1);
 
   aliveCountEl.textContent = `${aliveSurvivors}/${totalSurvivors}`;
   gunnerAliveEl.textContent = `${aliveSurvivors}`;
@@ -1640,11 +1684,16 @@ window.addEventListener('keydown', (e) => {
     if (k === '1') { activeWeapon = '30mm'; updateHUD(); sfx.playClick(); }
     else if (k === '2') { activeWeapon = '105mm'; updateHUD(); sfx.playClick(); }
     else if (k === 'f') { if ((gameState.flareCooldown || 0) <= 0) net.sendFlareDeploy(); }
+    else if (k === 'r') { gunnerAimOffset.set(0, 0); sfx.playClick(); }
     else if (k === 't') {
       if (thermalCooldown > 0) return;
       thermalMode = thermalMode === 'whitehot' ? 'color' : 'whitehot';
       setThermalVisuals(thermalMode); sfx.playClick();
     }
+  }
+  if (gameState.phase === 'ACTIVE_COMBAT' && !isMyRole('gunner') && !isAliveSurvivor()) {
+    if (k === 'e') { spectateIdx++; sfx.playClick(); }
+    else if (k === 'q') { spectateIdx--; sfx.playClick(); }
   }
 });
 window.addEventListener('keyup', (e) => keys.delete(e.key.toLowerCase()));
@@ -1685,6 +1734,11 @@ renderer.domElement.addEventListener('pointerdown', (e) => {
       iglaLocked = false;
       return;
     }
+  }
+  if (gameState.phase === 'ACTIVE_COMBAT' && !isMyRole('gunner') && !isAliveSurvivor()) {
+    if (e.button === 0) { spectateIdx++; sfx.playClick(); }
+    else if (e.button === 2) { spectateIdx--; sfx.playClick(); }
+    return;
   }
   if (e.button === 0 || e.button === 2) {
     draggingCam = true;
@@ -2254,6 +2308,59 @@ function animate() {
     hitmarkerEl.classList.add('hidden');
     hitmarkerEl.classList.remove('kill');
     hitmarkerKill = false;
+  }
+
+  // Reload progress ring around Gunner crosshair (especially crisp for 105mm Howitzer!)
+  if (reloadRingEl && reloadRingFg) {
+    const wCdMax = MATCH.weapons[activeWeapon].cooldown;
+    const showRing = isGunnerNow && phase === 'ACTIVE_COMBAT' && weaponCooldown > 0.16 && wCdMax >= 0.4;
+    reloadRingEl.classList.toggle('hidden', !showRing);
+    if (showRing) {
+      const progress = Math.max(0, Math.min(1, 1 - weaponCooldown / wCdMax));
+      reloadRingFg.setAttribute('stroke-dashoffset', (226.2 * (1 - progress)).toFixed(1));
+    }
+  }
+
+  // Multi-kill streak banner fade timer
+  if (streakTimer > 0) {
+    streakTimer = Math.max(0, streakTimer - dt);
+    if (streakTimer <= 0 && streakBannerEl) streakBannerEl.classList.add('hidden');
+  }
+
+  // Animate gentle drifting golden dust motes in Lobby
+  lobbyMotes.visible = phase === 'LOBBY' && !thermalMgr.isActive();
+  if (lobbyMotes.visible) {
+    const mp = lobbyMoteGeo.attributes.position.array;
+    for (let i = 0; i < lobbyMoteCount; i++) {
+      mp[i * 3 + 1] += dt * (0.008 + (i % 4) * 0.003);
+      mp[i * 3 + 0] += Math.sin(orbitPreviewTime * 0.9 + i) * dt * 0.005;
+      if (mp[i * 3 + 1] > LOBBY.floorY + 0.25) mp[i * 3 + 1] = LOBBY.floorY + 0.01;
+    }
+    lobbyMoteGeo.attributes.position.needsUpdate = true;
+  }
+
+  // Spectator follow camera when eliminated as Survivor during ACTIVE_COMBAT
+  const showSpec = !inEntryScreen && !isGunnerNow && phase === 'ACTIVE_COMBAT' && !isAliveSurvivor();
+  if (spectateBannerEl) spectateBannerEl.classList.toggle('hidden', !showSpec);
+  if (showSpec) {
+    const aliveList = gameState.players.filter((p) => p.role === 'survivor' && p.alive);
+    if (aliveList.length > 0) {
+      const targetP = aliveList[((spectateIdx % aliveList.length) + aliveList.length) % aliveList.length];
+      if (spectateNameEl) spectateNameEl.textContent = targetP.nick;
+      const tMesh = playerMeshes.get(targetP.id);
+      const tx = tMesh ? tMesh.group.position.x : targetP.x;
+      const ty = tMesh ? tMesh.group.position.y : targetP.y;
+      const tz = tMesh ? tMesh.group.position.z : targetP.z;
+      const dist = 0.22;
+      _camTarget.set(tx, ty + PLAYER.height * 0.72, tz);
+      camera.position.set(
+        _camTarget.x + Math.sin(camYaw) * Math.cos(camPitch) * dist,
+        Math.max(ty + 0.025, _camTarget.y + Math.sin(camPitch) * dist),
+        _camTarget.z + Math.cos(camYaw) * Math.cos(camPitch) * dist
+      );
+      camera.lookAt(_camTarget);
+      tmpFocus.set(tx, ty, tz);
+    }
   }
 
   // Adaptive crisp shadow frustum: razor-sharp 2.6m close shadows on ground/lobby, wider 4.8m for aerial AC-130!

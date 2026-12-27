@@ -2,10 +2,10 @@
 <html lang="tr">
 <head>
   <meta charset="UTF-8" />
-  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no, viewport-fit=cover" />
   <title>Rize AC-130 Avı</title>
   <link rel="icon" type="image/svg+xml" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect width='32' height='32' rx='8' fill='%230b131c'/%3E%3Cpath d='M10 8h12l-2 16a2 2 0 0 1-2 2h-4a2 2 0 0 1-2-2L10 8z' fill='%23b91c1c' stroke='%23e2f5ee' stroke-width='2'/%3E%3C/svg%3E" />
-  <link rel="stylesheet" href="./styles.css?v=20" />
+  <link rel="stylesheet" href="./styles.css?v=21" />
   <script type="importmap">
     {
       "imports": {
@@ -408,6 +408,42 @@
   <!-- FARE KİLİTLEME İPUCU -->
   <div id="pointer-lock-hint" class="pointer-lock-hint glass hidden">Fareyi kilitlemek için ekrana tıkla <kbd>ESC</kbd> serbest</div>
 
-  <script type="module" src="./src/game.js?v=60"></script>
+  <!-- MOBİL DOKUNMATİK KONTROLLER (yalnızca dokunmatik cihazlarda görünür) -->
+  <div id="mobile-controls" class="mobile-controls hidden" aria-hidden="true">
+    <!-- Sol Sanal Joystick (Hareket) -->
+    <div id="joy-move" class="joy-base">
+      <div id="joy-move-knob" class="joy-knob"></div>
+    </div>
+
+    <!-- Saklanan / Lobi Aksiyon Tuşları -->
+    <div id="mobile-surv-actions" class="mob-actions">
+      <div class="mob-row">
+        <button id="mob-e-btn" type="button" class="mob-btn mob-accent hidden">E</button>
+        <button id="mob-bino-btn" type="button" class="mob-btn">🔭</button>
+        <button id="mob-igla-fire-btn" type="button" class="mob-btn mob-fire hidden">ATEŞ</button>
+      </div>
+      <div class="mob-row">
+        <button id="mob-prone-btn" type="button" class="mob-btn sm">YAT</button>
+        <button id="mob-crouch-btn" type="button" class="mob-btn sm">EĞİL</button>
+        <button id="mob-jump-btn" type="button" class="mob-btn mob-jump">ZIPLA</button>
+      </div>
+    </div>
+
+    <!-- AC-130 Gunner Aksiyon Tuşları -->
+    <div id="mobile-gunner-actions" class="mob-actions hidden">
+      <div class="mob-row">
+        <button id="mob-w30-btn" type="button" class="mob-btn sm active">30mm</button>
+        <button id="mob-w105-btn" type="button" class="mob-btn sm">105mm</button>
+        <button id="mob-flare-btn" type="button" class="mob-btn sm mob-accent">FLR</button>
+      </div>
+      <div class="mob-row">
+        <button id="mob-flir-btn" type="button" class="mob-btn sm">FLIR</button>
+        <button id="mob-zoom-btn" type="button" class="mob-btn sm">ZOOM</button>
+        <button id="mob-fire-btn" type="button" class="mob-btn mob-fire">ATEŞ</button>
+      </div>
+    </div>
+  </div>
+
+  <script type="module" src="./src/game.js?v=61"></script>
 </body>
 </html>

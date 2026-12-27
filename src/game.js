@@ -106,6 +106,33 @@ const flirStatusEl = document.getElementById('flir-status');
 const gunnerAliveEl = document.getElementById('gunner-alive');
 const hitmarkerEl = document.getElementById('hitmarker');
 const pointerLockHint = document.getElementById('pointer-lock-hint');
+const mobileControlsEl = document.getElementById('mobile-controls');
+const mobileSurvActions = document.getElementById('mobile-surv-actions');
+const mobileGunnerActions = document.getElementById('mobile-gunner-actions');
+const joyMoveEl = document.getElementById('joy-move');
+const joyKnobEl = document.getElementById('joy-move-knob');
+const mobEBtn = document.getElementById('mob-e-btn');
+const mobBinoBtn = document.getElementById('mob-bino-btn');
+const mobIglaFireBtn = document.getElementById('mob-igla-fire-btn');
+const mobProneBtn = document.getElementById('mob-prone-btn');
+const mobCrouchBtn = document.getElementById('mob-crouch-btn');
+const mobJumpBtn = document.getElementById('mob-jump-btn');
+const mobW30Btn = document.getElementById('mob-w30-btn');
+const mobW105Btn = document.getElementById('mob-w105-btn');
+const mobFlareBtn = document.getElementById('mob-flare-btn');
+const mobFlirBtn = document.getElementById('mob-flir-btn');
+const mobZoomBtn = document.getElementById('mob-zoom-btn');
+const mobFireBtn = document.getElementById('mob-fire-btn');
+const isMobileDevice = (() => {
+  try {
+    return window.matchMedia('(pointer: coarse)').matches || 'ontouchstart' in window || navigator.maxTouchPoints > 0;
+  } catch { return false; }
+})();
+if (isMobileDevice) document.body.classList.add('is-mobile');
+const mobileMove = { x: 0, y: 0 };
+let joyPointerId = null;
+let lookPointerId = null;
+let lookLast = { x: 0, y: 0 };
 const transitNotice = document.getElementById('transit-notice');
 const transitEta = document.getElementById('transit-eta');
 const transitCamName = document.getElementById('transit-cam-name');
@@ -1181,6 +1208,7 @@ function updateHUD() {
     }
   }
   updatePointerLockHint();
+  updateMobileControlsUI();
 }
 
 // ===== LOAD RIZE MAP & AC-130 =====
@@ -1354,6 +1382,7 @@ function setSettingsOpen(open) {
     if (document.pointerLockElement) document.exitPointerLock();
   }
   updatePointerLockHint();
+  updateMobileControlsUI();
 }
 syncAudioSettingsUI();
 muteBtn.addEventListener('click', () => {
@@ -1407,7 +1436,7 @@ let draggingCam = false;
 let lastMouse = { x: 0, y: 0 };
 
 function shouldLockPointer() {
-  return !inEntryScreen && !settingsOpen && (gameState.phase === 'HIDE_AND_TAKEOFF' || gameState.phase === 'ACTIVE_COMBAT');
+  return !isMobileDevice && !inEntryScreen && !settingsOpen && (gameState.phase === 'HIDE_AND_TAKEOFF' || gameState.phase === 'ACTIVE_COMBAT');
 }
 function isPointerLocked() {
   return document.pointerLockElement === renderer.domElement;
@@ -1421,7 +1450,134 @@ function requestGamePointerLock() {
 }
 function updatePointerLockHint() {
   if (!pointerLockHint) return;
-  pointerLockHint.classList.toggle('hidden', !shouldLockPointer() || isPointerLocked());
+  pointerLockHint.classList.toggle('hidden', isMobileDevice || !shouldLockPointer() || isPointerLocked());
+}
+
+// ===== MOBILE TOUCH CONTROLS =====
+function updateMobileControlsUI() {
+  if (!mobileControlsEl) return;
+  const show = isMobileDevice && !inEntryScreen && !settingsOpen && gameState.phase !== 'ROUND_END' && gameState.phase !== 'ROLE_REVEAL';
+  mobileControlsEl.classList.toggle('hidden', !show);
+  if (!show) return;
+  const gunnerCombat = isMyRole('gunner') && (gameState.phase === 'ACTIVE_COMBAT' || gameState.phase === 'HIDE_AND_TAKEOFF');
+  if (joyMoveEl) joyMoveEl.classList.toggle('hidden', gunnerCombat);
+  if (mobileSurvActions) mobileSurvActions.classList.toggle('hidden', gunnerCombat);
+  if (mobileGunnerActions) mobileGunnerActions.classList.toggle('hidden', !(isMyRole('gunner') && gameState.phase === 'ACTIVE_COMBAT'));
+  if (mobBinoBtn) mobBinoBtn.classList.toggle('hidden', gameState.phase === 'LOBBY' || !isAliveSurvivor());
+  if (mobIglaFireBtn) mobIglaFireBtn.classList.toggle('hidden', !(gameState.phase === 'ACTIVE_COMBAT' && isAliveSurvivor() && iHoldIgla() && survActiveSlot === 2));
+  if (mobEBtn) mobEBtn.classList.toggle('hidden', !interactPrompt || interactPrompt.classList.contains('hidden'));
+  if (mobW30Btn) mobW30Btn.classList.toggle('active', activeWeapon === '30mm');
+  if (mobW105Btn) mobW105Btn.classList.toggle('active', activeWeapon === '105mm');
+  if (mobFlirBtn) mobFlirBtn.classList.toggle('active', thermalMode === 'whitehot');
+}
+
+if (joyMoveEl && joyKnobEl) {
+  const maxR = 36;
+  const updateJoy = (clientX, clientY) => {
+    const rect = joyMoveEl.getBoundingClientRect();
+    const cx = rect.left + rect.width * 0.5;
+    const cy = rect.top + rect.height * 0.5;
+    let dx = clientX - cx, dy = clientY - cy;
+    const dist = Math.hypot(dx, dy);
+    if (dist > maxR) { dx = (dx / dist) * maxR; dy = (dy / dist) * maxR; }
+    joyKnobEl.style.transform = `translate(${dx.toFixed(1)}px, ${dy.toFixed(1)}px)`;
+    mobileMove.x = dx / maxR;
+    mobileMove.y = dy / maxR;
+  };
+  const resetJoy = () => {
+    joyPointerId = null;
+    mobileMove.x = 0; mobileMove.y = 0;
+    joyKnobEl.style.transform = 'translate(0px, 0px)';
+  };
+  joyMoveEl.addEventListener('pointerdown', (e) => {
+    e.stopPropagation();
+    sfx.unlock();
+    joyPointerId = e.pointerId;
+    try { joyMoveEl.setPointerCapture(e.pointerId); } catch {}
+    updateJoy(e.clientX, e.clientY);
+  });
+  joyMoveEl.addEventListener('pointermove', (e) => {
+    if (e.pointerId !== joyPointerId) return;
+    e.stopPropagation();
+    updateJoy(e.clientX, e.clientY);
+  });
+  joyMoveEl.addEventListener('pointerup', (e) => { if (e.pointerId === joyPointerId) resetJoy(); });
+  joyMoveEl.addEventListener('pointercancel', (e) => { if (e.pointerId === joyPointerId) resetJoy(); });
+}
+
+if (mobJumpBtn) mobJumpBtn.addEventListener('pointerdown', (e) => {
+  e.stopPropagation(); sfx.unlock();
+  if (myGrounded && (gameState.phase !== 'ACTIVE_COMBAT' || isMyRole('survivor'))) {
+    if (myProne) myProne = false;
+    else { myVelY = PLAYER.jumpVel; myGrounded = false; }
+  }
+});
+if (mobCrouchBtn) mobCrouchBtn.addEventListener('pointerdown', (e) => {
+  e.stopPropagation(); sfx.unlock();
+  myCrouchToggle = !myCrouchToggle;
+  if (myCrouchToggle) myProne = false;
+  sfx.playClick();
+});
+if (mobProneBtn) mobProneBtn.addEventListener('pointerdown', (e) => {
+  e.stopPropagation(); sfx.unlock();
+  myProne = !myProne;
+  if (myProne) myCrouchToggle = false;
+  sfx.playClick();
+});
+if (mobEBtn) mobEBtn.addEventListener('pointerdown', (e) => {
+  e.stopPropagation(); sfx.unlock();
+  if (!isAliveSurvivor()) return;
+  const ig = gameState.igla;
+  if (ig && !ig.holderId && ig.ammo > 0 && Math.hypot(myPos.x - ig.x, myPos.z - ig.z) < 0.24) {
+    net.sendIglaPickup();
+    sfx.playClick();
+    pushKillfeed(`🚀 <strong>9K38 İGLA AA</strong> alındı! (${ig.ammo} Füze · [2] Kuşan)`);
+  } else {
+    const toggled = arena.toggleNearestDoor(myPos);
+    if (toggled) { sfx.playDoorCreak(toggled.open); net.sendDoorToggle(toggled.id, toggled.open); }
+  }
+});
+if (mobBinoBtn) mobBinoBtn.addEventListener('pointerdown', (e) => {
+  e.stopPropagation(); sfx.unlock();
+  if (!isAliveSurvivor()) return;
+  if (survActiveSlot !== 1) selectSurvSlot(1);
+  binoActive = !binoActive;
+  sfx.playClick();
+});
+if (mobIglaFireBtn) mobIglaFireBtn.addEventListener('pointerdown', (e) => {
+  e.stopPropagation(); sfx.unlock();
+  if (gameState.phase === 'ACTIVE_COMBAT' && isAliveSurvivor() && survActiveSlot === 2 && iHoldIgla() && iglaLocked && iglaLosClear) {
+    net.sendIglaFire({ x: camera.position.x, y: camera.position.y, z: camera.position.z });
+    iglaLockTime = 0; iglaLocked = false;
+  }
+});
+if (mobW30Btn) mobW30Btn.addEventListener('pointerdown', (e) => { e.stopPropagation(); sfx.unlock(); activeWeapon = '30mm'; updateHUD(); sfx.playClick(); });
+if (mobW105Btn) mobW105Btn.addEventListener('pointerdown', (e) => { e.stopPropagation(); sfx.unlock(); activeWeapon = '105mm'; updateHUD(); sfx.playClick(); });
+if (mobFlareBtn) mobFlareBtn.addEventListener('pointerdown', (e) => {
+  e.stopPropagation(); sfx.unlock();
+  if (gameState.phase === 'ACTIVE_COMBAT' && isMyRole('gunner') && (gameState.flareCooldown || 0) <= 0) net.sendFlareDeploy();
+});
+if (mobFlirBtn) mobFlirBtn.addEventListener('pointerdown', (e) => {
+  e.stopPropagation(); sfx.unlock();
+  if (thermalCooldown > 0) return;
+  thermalMode = thermalMode === 'whitehot' ? 'color' : 'whitehot';
+  setThermalVisuals(thermalMode); sfx.playClick();
+});
+if (mobZoomBtn) mobZoomBtn.addEventListener('pointerdown', (e) => {
+  e.stopPropagation(); sfx.unlock();
+  gunnerZoomLevel = (gunnerZoomLevel + 1) % zoomFovs.length;
+  updateHUD(); sfx.playClick();
+});
+if (mobFireBtn) {
+  const stopMobFire = () => { firingHeld = false; };
+  mobFireBtn.addEventListener('pointerdown', (e) => {
+    e.stopPropagation(); sfx.unlock();
+    try { mobFireBtn.setPointerCapture(e.pointerId); } catch {}
+    firingHeld = true;
+    tryFireGunner();
+  });
+  mobFireBtn.addEventListener('pointerup', stopMobFire);
+  mobFireBtn.addEventListener('pointercancel', stopMobFire);
 }
 document.addEventListener('pointerlockchange', () => {
   if (!isPointerLocked()) {
@@ -1429,6 +1585,7 @@ document.addEventListener('pointerlockchange', () => {
     draggingCam = false;
   }
   updatePointerLockHint();
+  updateMobileControlsUI();
 });
 document.addEventListener('pointerlockerror', () => updatePointerLockHint());
 
@@ -1497,6 +1654,13 @@ renderer.domElement.addEventListener('contextmenu', (e) => e.preventDefault());
 renderer.domElement.addEventListener('pointerdown', (e) => {
   if (inEntryScreen || settingsOpen) return;
   sfx.unlock();
+  if (e.pointerType === 'touch' || isMobileDevice) {
+    if (e.pointerId !== joyPointerId && lookPointerId === null) {
+      lookPointerId = e.pointerId;
+      lookLast = { x: e.clientX, y: e.clientY };
+    }
+    return;
+  }
   // Always lock pointer during active play (both gunner & survivor!) so cursor never leaves window
   if (shouldLockPointer() && !isPointerLocked()) {
     requestGamePointerLock();
@@ -1527,10 +1691,29 @@ renderer.domElement.addEventListener('pointerdown', (e) => {
     lastMouse = { x: e.clientX, y: e.clientY };
   }
 });
-window.addEventListener('pointerup', () => { firingHeld = false; draggingCam = false; });
+window.addEventListener('pointerup', (e) => {
+  if (e.pointerId === lookPointerId) lookPointerId = null;
+  if (!isMobileDevice || e.pointerType !== 'touch') { firingHeld = false; draggingCam = false; }
+});
+window.addEventListener('pointercancel', (e) => {
+  if (e.pointerId === lookPointerId) lookPointerId = null;
+});
 
 window.addEventListener('pointermove', (e) => {
   if (settingsOpen) return;
+  if (e.pointerId === lookPointerId) {
+    const dx = e.clientX - lookLast.x, dy = e.clientY - lookLast.y;
+    lookLast = { x: e.clientX, y: e.clientY };
+    if (gameState.phase === 'ACTIVE_COMBAT' && isMyRole('gunner')) {
+      const zoomScale = THREE.MathUtils.clamp(camera.fov / zoomFovs[0], 0.22, 1.0);
+      gunnerAimOffset.x = THREE.MathUtils.clamp(gunnerAimOffset.x + dx * 0.0042 * zoomScale, -1.85, 1.85);
+      gunnerAimOffset.y = THREE.MathUtils.clamp(gunnerAimOffset.y - dy * 0.0042 * zoomScale, -1.45, 1.45);
+    } else {
+      camYaw -= dx * 0.0058;
+      camPitch = THREE.MathUtils.clamp(camPitch + dy * 0.0048, -1.25, 1.35);
+    }
+    return;
+  }
   ndcMouse.x = (e.clientX / window.innerWidth) * 2 - 1;
   ndcMouse.y = -(e.clientY / window.innerHeight) * 2 + 1;
 
@@ -1769,9 +1952,14 @@ function animate() {
     if (keys.has('s')) moveVec.sub(_fwd);
     if (keys.has('d')) moveVec.add(_right);
     if (keys.has('a')) moveVec.sub(_right);
+    const joyMag = Math.hypot(mobileMove.x, mobileMove.y);
+    if (joyMag > 0.08) {
+      moveVec.addScaledVector(_right, mobileMove.x);
+      moveVec.addScaledVector(_fwd, -mobileMove.y);
+    }
     if (moveVec.lengthSq() > 0) {
       moveVec.normalize();
-      const wantsSprint = keys.has('shift') && !crouch && !myProne && stamina > 0.05;
+      const wantsSprint = (keys.has('shift') || joyMag > 0.88) && !crouch && !myProne && stamina > 0.05;
       if (wantsSprint) stamina = Math.max(0, stamina - dt * 0.28);
       else stamina = Math.min(1, stamina + dt * 0.18);
       if (stamina < 0.28 && !isGunnerNow && phase === 'ACTIVE_COMBAT') sfx.playBreath(1 - stamina / 0.28);

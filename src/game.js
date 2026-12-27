@@ -8,17 +8,17 @@ import { UnrealBloomPass } from 'three/addons/postprocessing/UnrealBloomPass.js'
 import { ShaderPass } from 'three/addons/postprocessing/ShaderPass.js';
 import { OutputPass } from 'three/addons/postprocessing/OutputPass.js';
 import { createSkyMaterial, createOceanMaterial, buildShoreMaskTexture } from '../shaders.js?v=12';
-import { FLIRPostShader, createThermalManager } from './thermal.js?v=12';
-import { LOBBY, ARENA, PLAYER, MATCH, CHARACTER_OPTIONS } from './config.js';
+import { FLIRPostShader, createThermalManager } from './thermal.js?v=13';
+import { LOBBY, ARENA, PLAYER, MATCH, CHARACTER_OPTIONS, VISUAL_TUNING } from './config.js';
 import { createCharacterMesh } from './character.js?v=4';
-import { createPhysicsFX } from './physics.js?v=11';
+import { createPhysicsFX } from './physics.js?v=12';
 import { createAC130 } from './ac130.js?v=8';
 import { createArena } from './arena.js?v=26';
 import { createNetwork } from './network.js?v=9';
 import { sfx } from './audio.js?v=12';
 import { setGroundWetness } from './textures.js?v=4';
-import { createWaterfrontRealism } from './realism.js?v=2';
-import { buildIglaMesh, createFlareSalvoFX, createIglaMissileFX } from './igla.js?v=2';
+import { createWaterfrontRealism } from './realism.js?v=3';
+import { buildIglaMesh, createFlareSalvoFX, createIglaMissileFX } from './igla.js?v=3';
 
 // ===== DOM REFS =====
 const container = document.getElementById('canvas-container');
@@ -607,10 +607,16 @@ for (const bx of [-4.28, -4.02, -3.78, -3.52]) {
   scene.add(bGroup);
 }
 
-// 3. Distant coastal harbor navigation beacons (red/green maritime channel lights)
-const beaconRed = new THREE.Mesh(new THREE.SphereGeometry(0.042, 10, 8), new THREE.MeshBasicMaterial({ color: '#ff3b30' }));
+// 3. Distant coastal harbor navigation beacons (emissive MeshStandardMaterial so ACES + Bloom react organically!)
+const beaconRed = new THREE.Mesh(
+  new THREE.SphereGeometry(0.042, 10, 8),
+  new THREE.MeshStandardMaterial({ color: '#ff3b30', emissive: '#ff3b30', emissiveIntensity: 2.6, roughness: 0.25 })
+);
 beaconRed.position.set(-10.5, 0.16, -24.5);
-const beaconGreen = new THREE.Mesh(new THREE.SphereGeometry(0.042, 10, 8), new THREE.MeshBasicMaterial({ color: '#34d399' }));
+const beaconGreen = new THREE.Mesh(
+  new THREE.SphereGeometry(0.042, 10, 8),
+  new THREE.MeshStandardMaterial({ color: '#34d399', emissive: '#34d399', emissiveIntensity: 2.4, roughness: 0.25 })
+);
 beaconGreen.position.set(-2.2, 0.16, -22.5);
 beaconRed.userData._thermalSkip = true;
 beaconGreen.userData._thermalSkip = true;
@@ -657,6 +663,9 @@ let hitmarkerKill = false;
 let stepAccum = 0;
 let reticleRecoil = 0;
 let flirFlash = 0;
+let flirJitter = 0;
+let hitStopTimer = 0;
+let gunshipPunchFov = 0;
 let currentWeather = 'day';
 let lastSentPose = { x: 999, y: 999, z: 999, rotY: 999, crouch: false, prone: false, speed: 0 };
 const ndcMouse = new THREE.Vector2(0, 0);
@@ -741,7 +750,7 @@ function updateRain(dt, active, isStorm = false) {
   const show = active && !thermalMgr.isActive();
   rainLines.visible = show;
   if (!show) return;
-  rainMat.opacity = isStorm ? 0.66 : 0.40;
+  rainMat.opacity = (isStorm ? 0.66 : 0.40) * VISUAL_TUNING.RAIN_INTENSITY;
   const cx = camera.position.x, cy = camera.position.y, cz = camera.position.z;
   const halfXZ = RAIN_SPAN_XZ * 0.5;
   const posAttr = rainGeo.attributes.position;
@@ -801,6 +810,10 @@ const net = createNetwork({
   },
   onFlareSalvo: () => {
     flareFX.trigger(ac130.root);
+    if (thermalMgr.isActive()) {
+      flirJitter = Math.max(flirJitter, 0.55);
+      flirFlash = Math.max(flirFlash, 0.42);
+    }
     sfx.playFlareSalvo();
     pushKillfeed(`✨ <strong>AC-130J</strong> FLARE SALVO`);
   },
@@ -832,9 +845,14 @@ const net = createNetwork({
     pushKillfeed(`🚀 <strong>9K38 İGLA</strong> yere düştü! (${data.ammo} Füze)`);
   },
   onIglaHit: (data) => {
-    physics.spawnExplosion(ac130.root.position.clone(), true);
+    physics.spawnExplosion(ac130.root.position.clone(), 0.72, true);
     sfx.play105mm();
-    screenShake = Math.max(screenShake, isMyRole('gunner') ? 2.1 : 0.7);
+    screenShake = Math.max(screenShake, isMyRole('gunner') ? 2.1 : 0.75);
+    if (isMyRole('gunner')) {
+      hitStopTimer = 0.05;
+      flirJitter = Math.max(flirJitter, 0.85);
+      flirFlash = Math.max(flirFlash, 0.55);
+    }
     pushKillfeed(`💥 <strong>AC-130J İSABET ALDI!</strong> (Gövde ${data.ac130Hp}/3)`);
   },
   onResetArena: () => {
@@ -943,6 +961,7 @@ const net = createNetwork({
 
     if (isHeavy) sfx.play105mm();
     else sfx.play30mm();
+    if (physics.spawnMuzzleFlash) physics.spawnMuzzleFlash(start, isHeavy);
 
     const distToEnd = myPos.distanceTo(end);
     // Survivors hear chilling incoming shell whistle before detonation!
@@ -951,9 +970,13 @@ const net = createNetwork({
     }
 
     if (isMyRole('gunner')) {
-      screenShake = Math.max(screenShake, isHeavy ? 0.48 : 0.12);
+      screenShake = Math.max(screenShake, isHeavy ? 0.52 : 0.14);
       reticleRecoil = Math.min(0.45, reticleRecoil + (isHeavy ? 0.34 : 0.08));
-      if (isHeavy && thermalMgr.isActive()) flirFlash = 0.28;
+      gunshipPunchFov = Math.min(2.4, gunshipPunchFov + (isHeavy ? 1.85 : 0.42));
+      if (isHeavy && thermalMgr.isActive()) {
+        flirFlash = Math.max(flirFlash, 0.34);
+        flirJitter = Math.max(flirJitter, 0.32);
+      }
     }
 
     physics.spawnTracer(start, end, wDef.projectileSpeed, isHeavy, () => {
@@ -961,6 +984,13 @@ const net = createNetwork({
       sfx.playExplosion(blastPower);
       physics.spawnExplosion(end, wDef.blastRadius, isHeavy);
       radarPings.push({ x: end.x, z: end.z, age: 0, heavy: isHeavy });
+      if (isHeavy && isMyRole('gunner')) {
+        hitStopTimer = Math.max(hitStopTimer, 0.042);
+        if (thermalMgr.isActive()) {
+          flirJitter = Math.max(flirJitter, 0.48);
+          flirFlash = Math.max(flirFlash, 0.38);
+        }
+      }
 
       // Damage realistic parked Rize vehicles & street props -> real-name killfeed notification + secondary blast!
       const destroyedProps = waterfront.applyBlastToProps(end, wDef.blastRadius, wDef.damage);
@@ -1255,13 +1285,13 @@ function applyWeather(key) {
   hemiLight.groundColor.set(wp.hemiGround);
   hemiLight.intensity = wp.hemiIntensity;
   scene.environmentIntensity = wp.envIntensity;
-  bloomPass.strength = wp.bloomStrength;
+  bloomPass.strength = wp.bloomStrength * (VISUAL_TUNING.BLOOM_STRENGTH / 0.16);
   setGroundWetness(key === 'storm' ? 1.0 : (key === 'rain' ? 0.78 : (key === 'fog' ? 0.22 : 0.0)));
-  renderer.toneMappingExposure = wp.exposure;
+  renderer.toneMappingExposure = wp.exposure * VISUAL_TUNING.EXPOSURE;
 
   if (!thermalMgr.isActive()) {
     scene.fog.color.set(wp.fogColor);
-    scene.fog.density = wp.fogDensity;
+    scene.fog.density = wp.fogDensity * VISUAL_TUNING.FOG_DENSITY_MULT;
     scene.background.set(wp.bgColor);
   }
 
@@ -2115,11 +2145,19 @@ const _arenaCenterVec = new THREE.Vector3(ARENA.center.x, ARENA.floorY, ARENA.ce
 
 function animate() {
   requestAnimationFrame(animate);
-  const dt = Math.min(0.05, clock.getDelta());
+  const rawDt = Math.min(0.05, clock.getDelta());
+  const dt = hitStopTimer > 0 ? rawDt * 0.12 : rawDt;
+  if (hitStopTimer > 0) hitStopTimer = Math.max(0, hitStopTimer - rawDt);
 
   skyMat.uniforms.uTime.value += dt;
   oceanMat.uniforms.uTime.value += dt;
-  flirPass.uniforms.uTime.value += dt;
+  flirPass.uniforms.uTime.value += rawDt;
+  flirPass.uniforms.uContrast.value = VISUAL_TUNING.FLIR_CONTRAST;
+  flirPass.uniforms.uNoise.value = VISUAL_TUNING.FLIR_NOISE;
+  flirPass.uniforms.uScanline.value = VISUAL_TUNING.SCANLINE_OPACITY;
+  flirJitter = Math.max(0, flirJitter - rawDt * 2.4);
+  flirPass.uniforms.uJitter.value = flirJitter;
+  flirPass.uniforms.uWhiteout.value = flirFlash;
   orbitPreviewTime += dt;
 
   net.stepLocal(dt, arena, ac130);
@@ -2437,10 +2475,11 @@ function animate() {
 
     gunnerLookTarget.lerp(_desired, Math.min(1, dt * 8.0));
     camera.lookAt(gunnerLookTarget);
-    // Smooth optical zoom interpolation between WIDE / MED / NARO!
-    const targetGunnerFov = zoomFovs[gunnerZoomLevel];
-    if (Math.abs(camera.fov - targetGunnerFov) > 0.08) {
-      camera.fov += (targetGunnerFov - camera.fov) * Math.min(1, dt * 10);
+    // Smooth optical zoom interpolation between WIDE / MED / NARO + brief firing zoom-in punch!
+    gunshipPunchFov = Math.max(0, gunshipPunchFov - dt * 9.0);
+    const targetGunnerFov = Math.max(9, zoomFovs[gunnerZoomLevel] - gunshipPunchFov);
+    if (Math.abs(camera.fov - targetGunnerFov) > 0.06) {
+      camera.fov += (targetGunnerFov - camera.fov) * Math.min(1, dt * 11);
       camera.updateProjectionMatrix();
     }
 
@@ -2491,7 +2530,9 @@ function animate() {
     landingDip = Math.max(0, landingDip - dt * 0.045);
     const bobAmp = userPrefs.headBob ? (myProne ? 0.0008 : 0.0018) : 0.0;
     const bob = moveSpeed > 0.03 ? Math.sin(orbitPreviewTime * (moveSpeed > 0.30 ? 15 : 10)) * bobAmp : 0;
-    const eyeH = (myProne ? PLAYER.height * 0.22 : (crouch ? PLAYER.height * 0.54 : PLAYER.height * 0.86)) + bob - landingDip;
+    const binoSwayY = (binoActive && survActiveSlot === 1) ? Math.sin(orbitPreviewTime * 1.9) * 0.0007 : 0;
+    const binoSwayZ = (binoActive && survActiveSlot === 1) ? Math.cos(orbitPreviewTime * 1.3) * 0.004 : 0;
+    const eyeH = (myProne ? PLAYER.height * 0.22 : (crouch ? PLAYER.height * 0.54 : PLAYER.height * 0.86)) + bob + binoSwayY - landingDip;
     const strafeInput = (keys.has('d') ? 1 : 0) - (keys.has('a') ? 1 : 0) + (Math.abs(mobileMove.x) > 0.15 ? mobileMove.x : 0);
     strafeRoll += (strafeInput * -0.022 - strafeRoll) * Math.min(1, dt * 9);
     _rightLean.set(Math.cos(camYaw), 0, -Math.sin(camYaw));
@@ -2503,7 +2544,7 @@ function animate() {
     );
     _lookTarget.copy(camera.position).add(_lookDir);
     camera.lookAt(_lookTarget);
-    camera.rotateZ(-leanVal * 0.13 + strafeRoll);
+    camera.rotateZ(-leanVal * 0.13 + strafeRoll + binoSwayZ);
     const baseUserFov = userPrefs.fov || 58;
     const baseFov = moveSpeed > 0.32 ? baseUserFov + 5 : (crouch ? baseUserFov - 2 : baseUserFov);
     const targetFov = (binoActive && survActiveSlot === 1) ? 16 : baseFov;
@@ -2589,10 +2630,13 @@ function animate() {
   }
 
   if (screenShake > 0.005) {
-    const posAmp = isGunnerNow ? 0.08 : 0.012; // subtle for FPS survivors, punchy for gunner!
-    camera.position.x += (Math.random() - 0.5) * screenShake * posAmp;
-    camera.position.y += (Math.random() - 0.5) * screenShake * posAmp;
-    screenShake = Math.max(0, screenShake - dt * 2.2);
+    // Trauma-based screen shake with exponential squared falloff!
+    const trauma2 = screenShake * screenShake * VISUAL_TUNING.SHAKE_INTENSITY;
+    const posAmp = isGunnerNow ? 0.065 : 0.011;
+    camera.position.x += (Math.random() - 0.5) * trauma2 * posAmp;
+    camera.position.y += (Math.random() - 0.5) * trauma2 * posAmp;
+    camera.rotation.z += (Math.random() - 0.5) * trauma2 * (isGunnerNow ? 0.010 : 0.008);
+    screenShake = Math.max(0, screenShake - dt * 2.1);
   }
 
   if (hitmarkerTimer > 0) {

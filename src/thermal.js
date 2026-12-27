@@ -14,6 +14,11 @@ export const FLIRPostShader = {
     uTime: { value: 0 },
     uEnabled: { value: 0.0 },
     uInvert: { value: 0.0 },
+    uContrast: { value: 1.24 },
+    uNoise: { value: 0.058 },
+    uScanline: { value: 0.022 },
+    uJitter: { value: 0.0 },
+    uWhiteout: { value: 0.0 },
   },
   vertexShader: /* glsl */ `
     varying vec2 vUv;
@@ -27,6 +32,11 @@ export const FLIRPostShader = {
     uniform float uTime;
     uniform float uEnabled;
     uniform float uInvert;
+    uniform float uContrast;
+    uniform float uNoise;
+    uniform float uScanline;
+    uniform float uJitter;
+    uniform float uWhiteout;
     varying vec2 vUv;
 
     float rand(vec2 co) {
@@ -43,14 +53,21 @@ export const FLIRPostShader = {
         return;
       }
 
+      // Brief horizontal interference jitter on nearby explosions or flare deployments
+      vec2 uv = vUv;
+      if (uJitter > 0.001) {
+        float rowHash = rand(vec2(floor(vUv.y * 140.0), floor(uTime * 48.0)));
+        uv.x = clamp(uv.x + (rowHash - 0.5) * uJitter * 0.032, 0.0, 1.0);
+      }
+
       // Subtle analog TADS horizontal camera blur (softens CG sharpness into real video optics!)
-      float dx = 0.00125;
-      float dy = 0.00055;
-      vec3 c0 = texture2D(tDiffuse, vUv).rgb;
-      vec3 cL = texture2D(tDiffuse, vUv + vec2(-dx, 0.0)).rgb;
-      vec3 cR = texture2D(tDiffuse, vUv + vec2( dx, 0.0)).rgb;
-      vec3 cU = texture2D(tDiffuse, vUv + vec2(0.0,  dy)).rgb;
-      vec3 cD = texture2D(tDiffuse, vUv + vec2(0.0, -dy)).rgb;
+      float dx = 0.00118;
+      float dy = 0.00052;
+      vec3 c0 = texture2D(tDiffuse, uv).rgb;
+      vec3 cL = texture2D(tDiffuse, uv + vec2(-dx, 0.0)).rgb;
+      vec3 cR = texture2D(tDiffuse, uv + vec2( dx, 0.0)).rgb;
+      vec3 cU = texture2D(tDiffuse, uv + vec2(0.0,  dy)).rgb;
+      vec3 cD = texture2D(tDiffuse, uv + vec2(0.0, -dy)).rgb;
       vec3 blurred = c0 * 0.44 + (cL + cR) * 0.20 + (cU + cD) * 0.08;
 
       // Keep crisp center peak for tiny glowing white-hot humans at long range!
@@ -58,38 +75,37 @@ export const FLIRPostShader = {
       float rawBlur = lumaOf(blurred);
       float raw = max(rawBlur, rawCenter * 0.96);
 
-      // Map COLD textured world (0..1.9 linear, including sunlit walls & streetlamps!) cleanly into rich mid-tone gunmetal grays (0.14..0.52)
-      // -> preserves windows, bricks, roof tiles, trees, ridges, roads & shadows! NO white walls, NO mosque/streetlamp blowout!
+      // Map COLD textured world cleanly into rich gunmetal/slate-gray mid-tones (0.11..0.52)
       float worldLin = min(raw * 0.42, 1.0);
       float worldSrgb = pow(clamp(worldLin, 0.0, 1.0), 0.4545);
-      float coldTone = mix(0.14, 0.50, clamp(worldSrgb * 0.90, 0.0, 1.0));
+      float coldTone = mix(0.11, 0.52, clamp((worldSrgb - 0.42) * uContrast + 0.42, 0.0, 1.0));
 
-      // Detect ONLY true HDR thermal emitters (> 1.95: living humans at 4.2, fireballs, hot FLIR plumes, tracers!)
-      float hotMask = smoothstep(1.95, 3.15, raw);
+      // Detect ONLY true HDR thermal emitters (> 1.85: living humans, fireballs, flares, Igla, tracers!)
+      float hotMask = smoothstep(1.85, 3.05, raw);
       float val = mix(coldTone, 1.0, hotMask);
 
       if (uInvert > 0.5) {
-        val = 1.0 - val * 0.90;
+        val = 1.0 - val * 0.92;
       }
 
-      // Authentic military FLIR horizontal row-bias banding (visible in real Apache TADS / AC-130 footage!)
+      // Authentic military FLIR horizontal row-bias banding
       float rowIdx = floor(vUv.y * 260.0);
-      float rowDrift = (rand(vec2(rowIdx, floor(uTime * 12.0))) - 0.5) * 0.024;
-      float rowWave = sin(vUv.y * 170.0 + uTime * 3.8) * 0.011;
+      float rowDrift = (rand(vec2(rowIdx, floor(uTime * 12.0))) - 0.5) * 0.022;
+      float rowWave = sin(vUv.y * 170.0 + uTime * 3.8) * 0.009;
 
       // Organic cooled HgCdTe thermal noise grain
-      float grain = (rand(vUv * 540.0 + fract(uTime * 14.3)) - 0.5) * 0.052;
+      float grain = (rand(vUv * 560.0 + fract(uTime * 14.3)) - 0.5) * uNoise;
       // Subtle horizontal CRT scanlines
-      float scan = sin(vUv.y * 560.0) * 0.014;
-      // Gentle optical vignette
-      float d = length((vUv - 0.5) * vec2(1.12, 1.0));
-      float vig = 1.0 - smoothstep(0.46, 1.02, d) * 0.28;
+      float scan = sin(vUv.y * 620.0) * uScanline;
+      // Gentle optical lens vignette
+      float d = length((vUv - 0.5) * vec2(1.14, 1.02));
+      float vig = 1.0 - smoothstep(0.44, 1.02, d) * 0.34;
 
-      float finalSrgb = clamp((val + grain + rowDrift + rowWave + scan) * vig, 0.06, 1.0);
+      float finalSrgb = clamp((val + grain + rowDrift + rowWave + scan) * vig + uWhiteout * 0.55, 0.04, 1.0);
       // Convert back to linear so OutputPass encodes cleanly!
       float outLin = pow(finalSrgb, 2.2);
-      // Faint cool-neutral phosphor monochrome tint
-      gl_FragColor = vec4(outLin * 0.97, outLin * 1.00, outLin * 0.98, 1.0);
+      // Subtle CoD4 AC-130 cooled slate-green phosphor monochrome tint
+      gl_FragColor = vec4(outLin * 0.93, outLin * 1.00, outLin * 0.95, 1.0);
     }
   `,
 };

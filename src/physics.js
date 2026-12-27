@@ -1,4 +1,5 @@
 import * as THREE from 'three';
+import { VISUAL_TUNING } from './config.js';
 
 /**
  * High-FPS Photorealistic Persistent Physics Destruction & VFX Engine:
@@ -16,7 +17,7 @@ export function createPhysicsFX(scene) {
   const craters = [];
   const hotEmbers = [];
   const rubbleGroups = [];
-  const MAX_SPRITES = 24; // Ultra-fast fill-rate cap -> ZERO lag during rapid fire & multi-collapse!
+  const MAX_SPRITES = Math.max(18, Math.round(32 * (VISUAL_TUNING.PARTICLE_DENSITY || 1.0))); // Pooled fill-rate cap -> locked 60 FPS!
   let floorFn = (_x, _z) => 0.168;
 
   // ONE reusable persistent explosion flash light (ZERO shader recompilation lag spikes!)
@@ -113,8 +114,23 @@ export function createPhysicsFX(scene) {
 
   const craterMatHeavy = new THREE.MeshBasicMaterial({ map: craterTex, transparent: true, opacity: 0.88, depthWrite: false, polygonOffset: true, polygonOffsetFactor: -2 });
   const craterMatLight = new THREE.MeshBasicMaterial({ map: craterTex, transparent: true, opacity: 0.65, depthWrite: false, polygonOffset: true, polygonOffsetFactor: -2 });
-  const tracerMatHeavy = new THREE.MeshBasicMaterial({ color: '#ffd166' });
-  const tracerMatLight = new THREE.MeshBasicMaterial({ color: '#ff7b3b' });
+  const tracerMatHeavy = new THREE.MeshBasicMaterial({ color: new THREE.Color(4.5, 3.4, 1.2), toneMapped: false });
+  const tracerMatLight = new THREE.MeshBasicMaterial({ color: new THREE.Color(3.8, 1.9, 0.7), toneMapped: false });
+
+  function spawnMuzzleFlash(pos, heavy = false) {
+    spawnSprite(
+      pos,
+      new THREE.Vector3(0, 0, 0),
+      fireTex,
+      heavy ? new THREE.Color(4.2, 3.0, 1.4) : new THREE.Color(3.2, 2.2, 1.0),
+      heavy ? 0.36 : 0.18,
+      heavy ? 0.56 : 0.28,
+      heavy ? 0.11 : 0.06,
+      0.95,
+      true,
+      0
+    );
+  }
 
   function spawnDebrisChunk(pos, vel, size, colorOrKey, fallbackFloorY = 0.168) {
     // Persistent all match long, shared material = ultra fast 60 FPS!
@@ -319,28 +335,40 @@ export function createPhysicsFX(scene) {
       }
     }
 
-    // Crisp compact dark soot smoke
-    const smokeCount = heavy ? 3 : 1;
+    // Crisp compact dark soot smoke + billowing multi-layer dust column on 105mm impacts
+    const smokeCount = Math.max(1, Math.round((heavy ? 5 : 2) * (VISUAL_TUNING.PARTICLE_DENSITY || 1.0)));
     for (let i = 0; i < smokeCount; i++) {
-      const tone = 0.24 + Math.random() * 0.24;
+      const tone = 0.20 + Math.random() * 0.24;
       spawnSprite(
-        new THREE.Vector3(pos.x + (Math.random() - 0.5) * radius * 0.25, gy + 0.05, pos.z + (Math.random() - 0.5) * radius * 0.25),
-        new THREE.Vector3(0.06 + (Math.random() - 0.5) * radius * 0.45, (heavy ? 0.34 : 0.16) + Math.random() * 0.22, (Math.random() - 0.5) * radius * 0.45),
+        new THREE.Vector3(pos.x + (Math.random() - 0.5) * radius * 0.28, gy + 0.05 + (heavy ? i * 0.035 : 0), pos.z + (Math.random() - 0.5) * radius * 0.28),
+        new THREE.Vector3(0.06 + (Math.random() - 0.5) * radius * 0.45, (heavy ? 0.38 : 0.16) + Math.random() * 0.26, (Math.random() - 0.5) * radius * 0.45),
         smokeTex, new THREE.Color(tone, tone * 0.95, tone * 0.90),
-        radius * 0.22, radius * (heavy ? 0.85 : 0.48),
-        heavy ? 1.6 + Math.random() * 0.7 : 0.65,
-        heavy ? 0.68 : 0.42, false, -0.04
+        radius * 0.22, radius * (heavy ? 1.05 : 0.52),
+        heavy ? 1.9 + Math.random() * 0.8 : 0.68,
+        heavy ? 0.72 : 0.44, false, -0.04
       );
     }
 
-    // Sharp glowing sparks
-    const sparkCount = heavy ? 3 : 1;
+    // Sharp glowing sparks & directional concrete-chip burst
+    const sparkCount = Math.max(1, Math.round((heavy ? 5 : 2) * (VISUAL_TUNING.PARTICLE_DENSITY || 1.0)));
     for (let i = 0; i < sparkCount; i++) {
       spawnSprite(
         new THREE.Vector3(pos.x, gy + 0.04, pos.z),
-        new THREE.Vector3((Math.random() - 0.5) * radius * 4.2, Math.random() * radius * 3.5 + 0.4, (Math.random() - 0.5) * radius * 4.2),
-        fireTex, '#ffd580', 0.028, 0.008, 0.32 + Math.random() * 0.28, 0.92, true, 3.2
+        new THREE.Vector3((Math.random() - 0.5) * radius * 4.8, Math.random() * radius * 3.9 + 0.45, (Math.random() - 0.5) * radius * 4.8),
+        fireTex, new THREE.Color(3.2, 2.2, 0.9), 0.030, 0.008, 0.34 + Math.random() * 0.30, 0.96, true, 3.2
       );
+    }
+    if (!thermalActive && !isWater) {
+      const chipCount = heavy ? 4 : 2;
+      for (let i = 0; i < chipCount; i++) {
+        spawnDebrisChunk(
+          new THREE.Vector3(pos.x + (Math.random() - 0.5) * 0.04, gy + 0.03, pos.z + (Math.random() - 0.5) * 0.04),
+          new THREE.Vector3((Math.random() - 0.5) * (heavy ? 2.4 : 1.1), (heavy ? 1.4 : 0.65) + Math.random() * 0.8, (Math.random() - 0.5) * (heavy ? 2.4 : 1.1)),
+          new THREE.Vector3(heavy ? 0.022 : 0.012, heavy ? 0.016 : 0.010, heavy ? 0.020 : 0.012),
+          i % 2 === 0 ? 0x3b3530 : 0x857d72,
+          gy
+        );
+      }
     }
   }
 
@@ -448,5 +476,5 @@ export function createPhysicsFX(scene) {
     while (hotEmbers.length) { const e = hotEmbers.pop(); scene.remove(e.mesh); e.mesh.material.dispose(); }
   }
 
-  return { setFloorFn, setThermalMode: (on) => { thermalActive = !!on; }, spawnDebrisChunk, spawnRubbleMound, spawnExplosion, spawnTracer, update, clearRound };
+  return { setFloorFn, setThermalMode: (on) => { thermalActive = !!on; }, spawnMuzzleFlash, spawnDebrisChunk, spawnRubbleMound, spawnExplosion, spawnTracer, update, clearRound };
 }

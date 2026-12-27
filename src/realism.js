@@ -234,7 +234,10 @@ export function createWaterfrontRealism(scene) {
     hull.position.y = 0.015;
     const cage = new THREE.Mesh(new THREE.ConeGeometry(0.022, 0.068, 6), matIron);
     cage.position.y = 0.062;
-    const lamp = new THREE.Mesh(new THREE.SphereGeometry(0.009, 6, 6), new THREE.MeshBasicMaterial({ color: col }));
+    const lamp = new THREE.Mesh(
+      new THREE.SphereGeometry(0.009, 6, 6),
+      new THREE.MeshStandardMaterial({ color: col, emissive: col, emissiveIntensity: 2.2, roughness: 0.25, metalness: 0.1 })
+    );
     lamp.position.y = 0.098;
     bg.add(hull, cage, lamp);
     bg.position.set(bx, 0.0, bz);
@@ -267,8 +270,8 @@ export function createWaterfrontRealism(scene) {
   const destructibleProps = [];
   const matTire = new THREE.MeshStandardMaterial({ color: '#18181b', roughness: 0.90 });
   const matCarGlass = new THREE.MeshStandardMaterial({ color: '#1e293b', roughness: 0.14, metalness: 0.65, transparent: true, opacity: 0.85 });
-  const matHeadlight = new THREE.MeshBasicMaterial({ color: '#fef9c3' });
-  const matTaillight = new THREE.MeshBasicMaterial({ color: '#ef4444' });
+  const matHeadlight = new THREE.MeshStandardMaterial({ color: '#fef9c3', emissive: '#fef08a', emissiveIntensity: 2.0, roughness: 0.2 });
+  const matTaillight = new THREE.MeshStandardMaterial({ color: '#ef4444', emissive: '#dc2626', emissiveIntensity: 1.9, roughness: 0.25 });
   const matScorched = new THREE.MeshStandardMaterial({ color: '#1f1d1b', roughness: 0.98, metalness: 0.12 });
   const matConcrete = new THREE.MeshStandardMaterial({ color: '#9ca3af', roughness: 0.92 });
   const matCone = new THREE.MeshStandardMaterial({ color: '#f97316', roughness: 0.55 });
@@ -378,7 +381,10 @@ export function createWaterfrontRealism(scene) {
     const atm = new THREE.Group();
     const box = new THREE.Mesh(new THREE.BoxGeometry(0.036, 0.046, 0.032), new THREE.MeshStandardMaterial({ color: '#dc2626', roughness: 0.45 }));
     box.position.y = 0.023; box.castShadow = true;
-    const screen = new THREE.Mesh(new THREE.BoxGeometry(0.016, 0.012, 0.002), new THREE.MeshBasicMaterial({ color: '#bae6fd' }));
+    const screen = new THREE.Mesh(
+      new THREE.BoxGeometry(0.016, 0.012, 0.002),
+      new THREE.MeshStandardMaterial({ color: '#bae6fd', emissive: '#7dd3fc', emissiveIntensity: 1.4, roughness: 0.15 })
+    );
     screen.position.set(0, 0.026, -0.0165);
     const roof = new THREE.Mesh(new THREE.BoxGeometry(0.042, 0.006, 0.038), matIron);
     roof.position.y = 0.048;
@@ -426,6 +432,52 @@ export function createWaterfrontRealism(scene) {
     bg.rotation.y = ry;
     addDestructibleProp(label, bg, bx, by, bz, 0.04, idx < 2 ? 40 : 32, 'prop');
   });
+
+  // 14. Instanced non-colliding rooftop HVAC units & water tanks for rich high-altitude AC-130 silhouettes
+  {
+    const roofSpots = [
+      [ARENA.ziraat.x - 0.08, ARENA.ziraat.y + ARENA.ziraat.h, ARENA.ziraat.z - 0.06],
+      [ARENA.ziraat.x + 0.07, ARENA.ziraat.y + ARENA.ziraat.h, ARENA.ziraat.z + 0.05],
+      [ARENA.belediye.x - 0.06, ARENA.belediye.y + ARENA.belediye.h, ARENA.belediye.z - 0.04],
+      [ARENA.belediye.x + 0.06, ARENA.belediye.y + ARENA.belediye.h, ARENA.belediye.z + 0.06],
+      [ARENA.toki.x - 0.09, ARENA.toki.y + ARENA.toki.h, ARENA.toki.z - 0.07],
+      [ARENA.toki.x + 0.08, ARENA.toki.y + ARENA.toki.h, ARENA.toki.z + 0.08],
+      [ARENA.restaurant.x - 0.05, ARENA.restaurant.y + ARENA.restaurant.h, ARENA.restaurant.z - 0.05],
+      [ARENA.pafuli.x, ARENA.pafuli.y + ARENA.pafuli.h, ARENA.pafuli.z],
+      [ARENA.altinzade.x - 0.06, ARENA.altinzade.y + ARENA.altinzade.h, ARENA.altinzade.z],
+    ];
+    const hvacGeo = new THREE.BoxGeometry(0.032, 0.018, 0.024);
+    const hvacMat = new THREE.MeshStandardMaterial({ color: '#94a3b8', roughness: 0.58, metalness: 0.45 });
+    const hvacInst = new THREE.InstancedMesh(hvacGeo, hvacMat, roofSpots.length);
+    const dummy = new THREE.Object3D();
+    roofSpots.forEach(([rx, ry, rz], i) => {
+      dummy.position.set(rx, ry + 0.009, rz);
+      dummy.rotation.set(0, (i % 3) * 0.42, 0);
+      dummy.scale.setScalar(0.85 + (i % 3) * 0.2);
+      dummy.updateMatrix();
+      hvacInst.setMatrixAt(i, dummy.matrix);
+    });
+    hvacInst.receiveShadow = true;
+    root.add(hvacInst);
+
+    // Subtle glowing airport runway edge lights visible from AC-130 takeoff & transit
+    const rwyGeo = new THREE.SphereGeometry(0.05, 6, 6);
+    const rwyMat = new THREE.MeshStandardMaterial({ color: '#fef08a', emissive: '#fde047', emissiveIntensity: 2.8, roughness: 0.2 });
+    const rwyCount = 24;
+    const rwyInst = new THREE.InstancedMesh(rwyGeo, rwyMat, rwyCount);
+    for (let i = 0; i < rwyCount; i++) {
+      const side = i % 2 === 0 ? -1 : 1;
+      const t = Math.floor(i / 2) / 11;
+      const lx = THREE.MathUtils.lerp(286.0, 259.2, t) + side * 0.28;
+      const lz = THREE.MathUtils.lerp(-192.3, -183.1, t) + side * 0.82;
+      dummy.position.set(lx, 0.16, lz);
+      dummy.rotation.set(0, 0, 0);
+      dummy.scale.setScalar(1.0);
+      dummy.updateMatrix();
+      rwyInst.setMatrixAt(i, dummy.matrix);
+    }
+    root.add(rwyInst);
+  }
 
   function applyBlastToProps(hitPos, radius, damage) {
     const destroyed = [];

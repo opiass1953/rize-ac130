@@ -2,6 +2,19 @@
 // 100% Cloud-Hosted Multiplayer (Cloudflare Workers + Durable Objects, $0 Free Tier, zero PC server needed!)
 export const SERVER_URL = 'wss://rize-ac130-ws.opiass1953.workers.dev/ws';
 
+// Rapid-tweak visual, post-processing, FLIR & game-feel constants
+export const VISUAL_TUNING = {
+  EXPOSURE: 1.0,
+  BLOOM_STRENGTH: 0.16,
+  FLIR_CONTRAST: 1.24,
+  FLIR_NOISE: 0.058,
+  SCANLINE_OPACITY: 0.022,
+  SHAKE_INTENSITY: 1.0,
+  PARTICLE_DENSITY: 1.0,
+  FOG_DENSITY_MULT: 1.0,
+  RAIN_INTENSITY: 1.0,
+};
+
 export const MATCH = {
   roleRevealSec: 3.5,
   hideAndTakeoffSec: 34.0, // Realistic slower takeoff & coastal approach so survivors can hide!

@@ -123,9 +123,9 @@ export function createFlareSalvoFX(scene) {
   const sparkGeo = new THREE.BufferGeometry();
   sparkGeo.setAttribute('position', new THREE.BufferAttribute(sparkPos, 3));
   const sparkMat = new THREE.PointsMaterial({
-    map: sparkTex, size: 0.24, transparent: true, opacity: 1.0,
+    map: sparkTex, size: 0.28, transparent: true, opacity: 1.0,
     blending: THREE.AdditiveBlending, depthWrite: false, fog: false, toneMapped: false,
-    color: new THREE.Color(2.4, 2.0, 1.5),
+    color: new THREE.Color(3.2, 2.5, 1.8),
   });
   const sparkPoints = new THREE.Points(sparkGeo, sparkMat);
   sparkPoints.frustumCulled = false;
@@ -379,12 +379,16 @@ export function createIglaMissileFX(scene, physics) {
           } else {
             m.mesh.position.copy(_next);
             m.mesh.lookAt(_tgt);
+            // Subtle corkscrew fiery exhaust flicker
+            const fPulse = 0.34 + Math.sin(m.age * 46.0) * 0.08;
+            if (m.mesh.children[0]) m.mesh.children[0].scale.set(fPulse, fPulse, 1);
             m.tTimer += dt;
-            if (m.tTimer >= 0.028) {
+            if (m.tTimer >= 0.022) {
               m.tTimer = 0;
               const k = (m.tIdx++ % 90) * 3;
-              m.tPos[k] = m.mesh.position.x;
-              m.tPos[k + 1] = m.mesh.position.y;
+              const spiral = m.age * 16.0;
+              m.tPos[k] = m.mesh.position.x + Math.cos(spiral) * 0.032;
+              m.tPos[k + 1] = m.mesh.position.y + Math.sin(spiral) * 0.032;
               m.tPos[k + 2] = m.mesh.position.z;
               m.tGeo.attributes.position.needsUpdate = true;
             }

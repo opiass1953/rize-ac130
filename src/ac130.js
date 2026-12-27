@@ -1,6 +1,6 @@
 import * as THREE from 'three';
 import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js';
-import { AC130 } from './config.js';
+import { AC130 } from './config.js?v=2';
 
 /**
  * Loads the user's AC-130J Ghostrider GLB and drives:

@@ -1,5 +1,5 @@
 import * as THREE from 'three';
-import { ARENA, LOBBY, PLAYER } from './config.js';
+import { ARENA, LOBBY, PLAYER } from './config.js?v=2';
 import { applyEnhancedGroundMaterials } from './textures.js?v=4';
 
 /**

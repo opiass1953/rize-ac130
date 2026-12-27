@@ -1,5 +1,5 @@
 import * as THREE from 'three';
-import { PLAYER } from './config.js';
+import { PLAYER } from './config.js?v=2';
 
 function createNameSprite(nick, color = '#ffffff') {
   const canvas = document.createElement('canvas');

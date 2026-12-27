@@ -1,5 +1,5 @@
 import * as THREE from 'three';
-import { VISUAL_TUNING } from './config.js';
+import { VISUAL_TUNING } from './config.js?v=2';
 
 /**
  * High-FPS Photorealistic Persistent Physics Destruction & VFX Engine:

@@ -1,5 +1,5 @@
 import * as THREE from 'three';
-import { LOBBY, ARENA } from './config.js';
+import { LOBBY, ARENA } from './config.js?v=2';
 
 /**
  * Modular Realism Pack (v68):

@@ -9,15 +9,15 @@ import { ShaderPass } from 'three/addons/postprocessing/ShaderPass.js';
 import { OutputPass } from 'three/addons/postprocessing/OutputPass.js';
 import { createSkyMaterial, createOceanMaterial, buildShoreMaskTexture } from '../shaders.js?v=12';
 import { FLIRPostShader, createThermalManager } from './thermal.js?v=13';
-import { LOBBY, ARENA, PLAYER, MATCH, CHARACTER_OPTIONS, VISUAL_TUNING } from './config.js';
-import { createCharacterMesh } from './character.js?v=4';
-import { createPhysicsFX } from './physics.js?v=12';
-import { createAC130 } from './ac130.js?v=8';
-import { createArena } from './arena.js?v=26';
-import { createNetwork } from './network.js?v=9';
+import { LOBBY, ARENA, PLAYER, MATCH, CHARACTER_OPTIONS, VISUAL_TUNING } from './config.js?v=2';
+import { createCharacterMesh } from './character.js?v=5';
+import { createPhysicsFX } from './physics.js?v=13';
+import { createAC130 } from './ac130.js?v=9';
+import { createArena } from './arena.js?v=27';
+import { createNetwork } from './network.js?v=10';
 import { sfx } from './audio.js?v=12';
 import { setGroundWetness } from './textures.js?v=4';
-import { createWaterfrontRealism } from './realism.js?v=3';
+import { createWaterfrontRealism } from './realism.js?v=4';
 import { buildIglaMesh, createFlareSalvoFX, createIglaMissileFX } from './igla.js?v=3';
 
 // ===== DOM REFS =====

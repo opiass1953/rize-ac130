@@ -1,4 +1,4 @@
-import { SERVER_URL, BOT_NAMES, CHARACTER_OPTIONS, LOBBY, ARENA, MATCH } from './config.js';
+import { SERVER_URL, BOT_NAMES, CHARACTER_OPTIONS, LOBBY, ARENA, MATCH } from './config.js?v=2';
 
 /**
  * Unified Multiplayer Network Layer:

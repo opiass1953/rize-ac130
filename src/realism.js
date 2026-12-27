@@ -13,6 +13,12 @@ export function createWaterfrontRealism(scene) {
   root.userData._thermalSkip = true;
   scene.add(root);
 
+  const lobbyGroup = new THREE.Group();
+  const arenaGroup = new THREE.Group();
+  const coastalGroup = new THREE.Group();
+  root.add(lobbyGroup, arenaGroup, coastalGroup);
+  arenaGroup.visible = false;
+
   const fY = LOBBY.floorY;
 
   // Shared realistic PBR materials
@@ -36,12 +42,12 @@ export function createWaterfrontRealism(scene) {
   for (const bx of [-4.28, -4.02, -3.78, -3.52]) {
     const cleat = new THREE.Mesh(new THREE.BoxGeometry(0.018, 0.004, 0.005), matIron);
     cleat.position.set(bx + 0.04, fY + 0.002, -20.09);
-    root.add(cleat);
+    lobbyGroup.add(cleat);
     if (bx === -4.28 || bx === -3.52) {
       const coil = new THREE.Mesh(new THREE.TorusGeometry(0.012, 0.0032, 6, 14), matRope);
       coil.rotation.x = Math.PI / 2;
       coil.position.set(bx + 0.022, fY + 0.003, -20.065);
-      root.add(coil);
+      lobbyGroup.add(coil);
     }
   }
 
@@ -56,7 +62,7 @@ export function createWaterfrontRealism(scene) {
       bar.rotation.x = Math.PI / 2;
       bar.rotation.z = -yaw;
       bar.position.set(midX, fY + h, midZ);
-      root.add(bar);
+      lobbyGroup.add(bar);
     }
     const posts = Math.max(2, Math.round(len / 0.14) + 1);
     for (let i = 0; i < posts; i++) {
@@ -64,7 +70,7 @@ export function createWaterfrontRealism(scene) {
       const p = new THREE.Mesh(new THREE.CylinderGeometry(0.0022, 0.0024, 0.034, 6), matGalv);
       p.position.set(x1 + dx * t, fY + 0.017, z1 + dz * t);
       p.castShadow = true;
-      root.add(p);
+      lobbyGroup.add(p);
     }
   };
   addRailSegment(-4.39, -20.12, -4.39, -19.48);
@@ -81,7 +87,7 @@ export function createWaterfrontRealism(scene) {
     const stripe2 = stripe1.clone(); stripe2.rotation.z = Math.PI;
     const stripe3 = stripe1.clone(); stripe3.rotation.z = Math.PI * 0.5;
     const stripe4 = stripe1.clone(); stripe4.rotation.z = -Math.PI * 0.5;
-    root.add(post, ring, stripe1, stripe2, stripe3, stripe4);
+    lobbyGroup.add(post, ring, stripe1, stripe2, stripe3, stripe4);
   }
 
   // 4. Cast-iron municipal hooded trash bins near benches
@@ -96,7 +102,7 @@ export function createWaterfrontRealism(scene) {
     lid.position.set(tx, fY + 0.029, tz);
     const strut = new THREE.Mesh(new THREE.BoxGeometry(0.002, 0.007, 0.002), matIron);
     strut.position.set(tx + 0.007, fY + 0.025, tz);
-    root.add(body, rim, lid, strut);
+    lobbyGroup.add(body, rim, lid, strut);
   }
 
   // 5. Realistic weathered wooden slatted park benches facing the Black Sea
@@ -120,7 +126,7 @@ export function createWaterfrontRealism(scene) {
     }
     bg.position.set(x, fY, z);
     bg.rotation.y = rotY;
-    root.add(bg);
+    lobbyGroup.add(bg);
   };
   addBench(-4.26, -19.86, Math.PI * 0.5);
   addBench(-3.54, -19.86, -Math.PI * 0.5);
@@ -129,11 +135,11 @@ export function createWaterfrontRealism(scene) {
   for (const [gx, gz] of [[-4.18, -19.98], [-3.62, -19.98], [-4.18, -19.50], [-3.62, -19.50]]) {
     const frame = new THREE.Mesh(new THREE.BoxGeometry(0.028, 0.0014, 0.028), matGrate);
     frame.position.set(gx, fY + 0.0007, gz);
-    root.add(frame);
+    lobbyGroup.add(frame);
     for (let s = -2; s <= 2; s++) {
       const slot = new THREE.Mesh(new THREE.BoxGeometry(0.022, 0.0018, 0.002), matIron);
       slot.position.set(gx, fY + 0.0009, gz + s * 0.0045);
-      root.add(slot);
+      lobbyGroup.add(slot);
     }
   }
 
@@ -151,7 +157,7 @@ export function createWaterfrontRealism(scene) {
     pg.add(ped, rim, face);
     pg.position.set(LOBBY.center.x + 0.088, fY, LOBBY.center.z - 0.082);
     pg.rotation.y = Math.PI * 0.25;
-    root.add(pg);
+    lobbyGroup.add(pg);
   }
 
   // 8. Realistic granite streetlamp posts with warm frosted glass lanterns (auto-brighten at night!)
@@ -165,7 +171,7 @@ export function createWaterfrontRealism(scene) {
     globe.position.set(lx, fY + 0.165, lz);
     const cap = new THREE.Mesh(new THREE.ConeGeometry(0.015, 0.008, 8), matIron);
     cap.position.set(lx, fY + 0.178, lz);
-    root.add(base, pole, globe, cap);
+    lobbyGroup.add(base, pole, globe, cap);
     lampLights.push(globe);
   }
 
@@ -175,13 +181,13 @@ export function createWaterfrontRealism(scene) {
     box.position.set(px, fY + 0.009, pz); box.castShadow = true; box.receiveShadow = true;
     const soil = new THREE.Mesh(new THREE.BoxGeometry(0.062, 0.003, 0.062), matSoil);
     soil.position.set(px, fY + 0.0185, pz);
-    root.add(box, soil);
+    lobbyGroup.add(box, soil);
     for (let k = 0; k < 5; k++) {
       const shrub = new THREE.Mesh(new THREE.DodecahedronGeometry(0.012 + (k % 2) * 0.004, 0), matShrub);
       const a = (k / 5) * Math.PI * 2;
       shrub.position.set(px + Math.cos(a) * 0.015, fY + 0.025 + (k % 2) * 0.004, pz + Math.sin(a) * 0.015);
       shrub.castShadow = true;
-      root.add(shrub);
+      lobbyGroup.add(shrub);
     }
   }
 
@@ -224,7 +230,13 @@ export function createWaterfrontRealism(scene) {
   flagMesh.castShadow = true;
   poleGroup.add(fpBase, fpMast, fpFinial, flagMesh);
   poleGroup.position.set(-4.35, fY, -19.76);
-  root.add(poleGroup);
+  lobbyGroup.add(poleGroup);
+
+  // Freeze static lobby props (skip animated flag mesh!)
+  lobbyGroup.updateMatrixWorld(true);
+  lobbyGroup.traverse((o) => {
+    if (o !== flagMesh && o !== lobbyGroup) o.matrixAutoUpdate = false;
+  });
 
   // 11. Distant coastal channel navigation buoys bobbing realistically on Black Sea waves!
   const buoys = [];
@@ -241,7 +253,7 @@ export function createWaterfrontRealism(scene) {
     lamp.position.y = 0.098;
     bg.add(hull, cage, lamp);
     bg.position.set(bx, 0.0, bz);
-    root.add(bg);
+    coastalGroup.add(bg);
     buoys.push({ group: bg, lamp, phase: Math.random() * Math.PI * 2 });
   }
 
@@ -263,7 +275,7 @@ export function createWaterfrontRealism(scene) {
     const pm = new THREE.Mesh(pGeo, puddleMat);
     pm.position.set(px, py, pz);
     pm.scale.set(rx, 1, rz);
-    root.add(pm);
+    (py < fY + 0.02 && pz < -18 ? lobbyGroup : arenaGroup).add(pm);
   }
 
   // 13. Realistic Destructible Downtown Rize Props & Parked Vehicles (each with authentic name announced on destruction!)
@@ -280,7 +292,7 @@ export function createWaterfrontRealism(scene) {
 
   function addDestructibleProp(label, group, x, y, z, radius, maxHp = 45, kind = 'prop') {
     group.position.set(x, y, z);
-    root.add(group);
+    arenaGroup.add(group);
     destructibleProps.push({
       label, group, x, y, z, radius, hp: maxHp, maxHp, destroyed: false, kind,
       origPos: group.position.clone(),
@@ -434,6 +446,7 @@ export function createWaterfrontRealism(scene) {
   });
 
   // 14. Instanced non-colliding rooftop HVAC units & water tanks for rich high-altitude AC-130 silhouettes
+  let rwyInst = null;
   {
     const roofSpots = [
       [ARENA.ziraat.x - 0.08, ARENA.ziraat.y + ARENA.ziraat.h, ARENA.ziraat.z - 0.06],
@@ -458,13 +471,13 @@ export function createWaterfrontRealism(scene) {
       hvacInst.setMatrixAt(i, dummy.matrix);
     });
     hvacInst.receiveShadow = true;
-    root.add(hvacInst);
+    arenaGroup.add(hvacInst);
 
     // Subtle glowing airport runway edge lights visible from AC-130 takeoff & transit
     const rwyGeo = new THREE.SphereGeometry(0.05, 6, 6);
     const rwyMat = new THREE.MeshStandardMaterial({ color: '#fef08a', emissive: '#fde047', emissiveIntensity: 2.8, roughness: 0.2 });
     const rwyCount = 24;
-    const rwyInst = new THREE.InstancedMesh(rwyGeo, rwyMat, rwyCount);
+    rwyInst = new THREE.InstancedMesh(rwyGeo, rwyMat, rwyCount);
     for (let i = 0; i < rwyCount; i++) {
       const side = i % 2 === 0 ? -1 : 1;
       const t = Math.floor(i / 2) / 11;
@@ -476,7 +489,14 @@ export function createWaterfrontRealism(scene) {
       dummy.updateMatrix();
       rwyInst.setMatrixAt(i, dummy.matrix);
     }
-    root.add(rwyInst);
+    rwyInst.visible = false;
+    coastalGroup.add(rwyInst);
+  }
+
+  function setActiveZone(zone) {
+    lobbyGroup.visible = zone === 'lobby';
+    arenaGroup.visible = zone !== 'lobby';
+    if (rwyInst) rwyInst.visible = zone === 'transit';
   }
 
   function applyBlastToProps(hitPos, radius, damage) {
@@ -514,16 +534,18 @@ export function createWaterfrontRealism(scene) {
 
   let puddleLevel = 0.0;
   function update(dt, time, weatherKey) {
-    // Wind-driven Turkish flag cloth flutter (calm breeze in day, fierce snapping in storm!)
-    const windMul = weatherKey === 'storm' ? 2.4 : (weatherKey === 'rain' ? 1.55 : (weatherKey === 'cloudy' ? 1.2 : 0.72));
-    const arr = flagGeo.attributes.position.array;
-    for (let i = 0; i < arr.length; i += 3) {
-      const x = flagBasePos[i];
-      const y = flagBasePos[i + 1];
-      const pin = Math.max(0, x / 0.072);
-      arr[i + 2] = Math.sin(time * (4.2 * windMul) - x * 62.0 + y * 14.0) * 0.009 * pin * Math.min(1.5, windMul);
+    // Wind-driven Turkish flag cloth flutter ONLY when lobby terrace is visible!
+    if (lobbyGroup.visible) {
+      const windMul = weatherKey === 'storm' ? 2.4 : (weatherKey === 'rain' ? 1.55 : (weatherKey === 'cloudy' ? 1.2 : 0.72));
+      const arr = flagGeo.attributes.position.array;
+      for (let i = 0; i < arr.length; i += 3) {
+        const x = flagBasePos[i];
+        const y = flagBasePos[i + 1];
+        const pin = Math.max(0, x / 0.072);
+        arr[i + 2] = Math.sin(time * (4.2 * windMul) - x * 62.0 + y * 14.0) * 0.009 * pin * Math.min(1.5, windMul);
+      }
+      flagGeo.attributes.position.needsUpdate = true;
     }
-    flagGeo.attributes.position.needsUpdate = true;
 
     // Gentle Black Sea buoy wave bobbing
     const wAmp = weatherKey === 'storm' ? 0.022 : (weatherKey === 'rain' ? 0.013 : 0.007);
@@ -544,5 +566,5 @@ export function createWaterfrontRealism(scene) {
     matGlassLamp.emissiveIntensity += (lampTarget - matGlassLamp.emissiveIntensity) * Math.min(1, dt * 1.5);
   }
 
-  return { root, update, applyBlastToProps, resetProps };
+  return { root, update, applyBlastToProps, resetProps, setActiveZone };
 }

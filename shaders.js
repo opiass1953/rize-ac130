@@ -61,6 +61,24 @@ const ATMOSPHERE_GLSL = /* glsl */ `
     return v;
   }
 
+  float fbm2Fast(vec2 p) {
+    float v = 0.0;
+    float a = 0.5;
+    for (int i = 0; i < 3; i++) {
+      v += a * noise2(p);
+      p = ROT2 * p * 2.07 + vec2(17.1, 31.7);
+      a *= 0.5;
+    }
+    return v;
+  }
+
+  float cloudNoise3(vec3 p) {
+    float v = 0.58 * noise3(p);
+    p = p * 2.13 + vec3(13.7, 7.3, 19.1);
+    v += 0.42 * noise3(p);
+    return v;
+  }
+
   float fbm3(vec3 p) {
     float v = 0.0;
     float a = 0.55;
@@ -142,13 +160,13 @@ const ATMOSPHERE_GLSL = /* glsl */ `
   }
 
   // Sculpted cumulus cloud density with distinct weather clusters & open blue sky gaps
-  float cloudDensity(vec3 p, float heightFrac, float coverage, float time) {
+  float cloudDensity(vec3 p, float heightFrac, float coverage, float time, bool withDetail) {
     vec3 wind = vec3(time * 0.06, 0.0, time * 0.025);
     vec3 q = p * 0.00058 + wind;
 
     // Large synoptic weather mask creates distinct cumulus banks with clear blue sky between them
-    float weather = smoothstep(0.30, 0.78, fbm2(q.xz * 0.56 + vec2(4.2, -1.7)));
-    float baseShape = fbm3(q * vec3(1.25, 0.95, 1.25));
+    float weather = smoothstep(0.30, 0.78, fbm2Fast(q.xz * 0.56 + vec2(4.2, -1.7)));
+    float baseShape = cloudNoise3(q * vec3(1.25, 0.95, 1.25));
 
     // Crisp flat cloud base, tall billowing cauliflower top
     float bottom = smoothstep(0.0, 0.15, heightFrac);
@@ -160,9 +178,11 @@ const ATMOSPHERE_GLSL = /* glsl */ `
     d = d * profile;
     if (d <= 0.0) return 0.0;
 
-    // Edge erosion detail only inside active cloud volume (saves huge GPU time!)
-    float detail = noise3(q * 3.8 - wind * 1.4);
-    d -= (1.0 - detail) * 0.17 * (0.35 + 0.65 * heightFrac);
+    // Edge erosion detail only on high quality & active cloud volume
+    if (withDetail && d > 0.06) {
+      float detail = noise3(q * 3.8 - wind * 1.4);
+      d -= (1.0 - detail) * 0.17 * (0.35 + 0.65 * heightFrac);
+    }
     return clamp(d * 3.1, 0.0, 1.0);
   }
 
@@ -182,10 +202,10 @@ const ATMOSPHERE_GLSL = /* glsl */ `
     float dusk = smoothstep(0.46, 0.06, clamp(s.y, -0.05, 1.0)) * (1.0 - night);
     float dist = 1650.0 / (dir.y + 0.11);
     vec3 p = dir * dist;
-    float d = cloudDensity(p, 0.45, coverage, time);
+    float d = cloudDensity(p, 0.45, coverage, time, false);
     if (d < 0.01) return baseSky;
 
-    float dSun = cloudDensity(p + s * 380.0, 0.64, coverage, time);
+    float dSun = cloudDensity(p + s * 380.0, 0.64, coverage, time, false);
     float lit = exp(-dSun * 2.5);
     float cosTheta = dot(dir, s);
     float silver = hgPhase(cosTheta, 0.68) * 0.55;
@@ -286,7 +306,8 @@ export function createSkyMaterial() {
 
           // Cap max ray distance for crisp horizon fade without wasting steps
           float rayLen = min(tMax - tMin, 9000.0);
-          int steps = uQuality > 0.5 ? 10 : 5;
+          int steps = uQuality > 0.5 ? 7 : 4;
+          bool wantDetail = uQuality > 0.5;
           float dt = rayLen / float(steps);
 
           // Tiny jitter to eliminate banding
@@ -310,25 +331,19 @@ export function createSkyMaterial() {
           vec3 accLight = vec3(0.0);
           float transmittance = 1.0;
 
-          int lightSteps = uQuality > 0.5 ? 2 : 1;
-          for (int i = 0; i < 16; i++) {
+          for (int i = 0; i < 8; i++) {
             if (i >= steps || transmittance < 0.03) break;
             vec3 pos = dir * t;
             float rPos = length(pos + vec3(0.0, R, 0.0));
             float hFrac = clamp((rPos - rIn) / (H_MAX - H_MIN), 0.0, 1.0);
 
-            float d = cloudDensity(pos, hFrac, uCoverage, uTime);
+            float d = cloudDensity(pos, hFrac, uCoverage, uTime, wantDetail);
             if (d > 0.008) {
-              // Directional light march toward sun for sculptural volumetric self-shadowing
-              float lightOD = 0.0;
-              float lStep = 480.0;
-              for (int j = 1; j <= 3; j++) {
-                if (j > lightSteps) break;
-                vec3 lp = pos + s * (float(j) * lStep);
-                float lr = length(lp + vec3(0.0, R, 0.0));
-                float lh = clamp((lr - rIn) / (H_MAX - H_MIN), 0.0, 1.0);
-                lightOD += cloudDensity(lp, lh, uCoverage, uTime) * 0.78;
-              }
+              // Single directional sun-shadow sample (fast Beer-Powder silver linings!)
+              vec3 lp = pos + s * 540.0;
+              float lr = length(lp + vec3(0.0, R, 0.0));
+              float lh = clamp((lr - rIn) / (H_MAX - H_MIN), 0.0, 1.0);
+              float lightOD = cloudDensity(lp, lh, uCoverage, uTime, false) * 1.15;
               // Beer-Powder attenuation for crisp silver linings and deep undersides
               float beer = exp(-lightOD * 2.05);
               float powder = 1.0 - exp(-d * 4.2);
@@ -474,6 +489,17 @@ export function createOceanMaterial(skyUniforms, shoreBounds) {
       }
 
       vec3 oceanNormal(vec2 p, float t, float dist) {
+        if (uFastOcean > 0.5 || dist > 150.0) {
+          // Analytical swell normal + 1 coarse ripple sample (3x faster far/aerial ocean!)
+          float w1 = cos(dot(p, vec2(0.86, 0.51)) * 0.24 + t * 1.05) * 0.1008;
+          float w2 = cos(dot(p, vec2(-0.55, 0.83)) * 0.37 + t * 1.32) * 0.1036;
+          float w3 = cos(dot(p, vec2(0.32, -0.95)) * 0.68 + t * 1.65) * 0.1088;
+          float n1 = (noise2(p * 0.24 + vec2(t * 0.30, -t * 0.18)) - 0.5) * 0.22;
+          float dhx = (w1 * 0.86 - w2 * 0.55 + w3 * 0.32 + n1) * uWaveScale;
+          float dhz = (w1 * 0.51 + w2 * 0.83 - w3 * 0.95 - n1 * 0.7) * uWaveScale;
+          float amp = mix(0.11, 0.055, smoothstep(70.0, 620.0, dist));
+          return normalize(vec3(-dhx * amp, 1.0, -dhz * amp));
+        }
         float detailFade = 1.0 - smoothstep(45.0, 300.0, dist);
         float eps = mix(0.14, 0.55, smoothstep(25.0, 320.0, dist));
         float hC = oceanHeight(p, t, detailFade);

@@ -1,5 +1,6 @@
 import * as THREE from 'three';
 import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js';
+import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js';
 import { AC130 } from './config.js?v=2';
 
 /**
@@ -135,10 +136,27 @@ export function createAC130(scene) {
       `./assets/ac130_ghostrider.glb?v=1`,
       (gltf) => {
         const model = gltf.scene;
+        model.updateMatrixWorld(true);
+        const ctrlSet = new Set();
+        const isUnderCtrl = (node) => {
+          let cur = node;
+          while (cur && cur !== model) {
+            if (ctrlSet.has(cur) || (cur.name || '').startsWith('CTRL_')) { ctrlSet.add(cur); return true; }
+            cur = cur.parent;
+          }
+          return false;
+        };
+
+        const staticBuckets = new Map();
+        const invModel = new THREE.Matrix4().copy(model.matrixWorld).invert();
+        const relMat = new THREE.Matrix4();
+
         model.traverse((n) => {
+          const nm = n.name || '';
+          if (nm.startsWith('CTRL_')) ctrlSet.add(n);
           if (n.isMesh) {
-            n.castShadow = true;
-            // Prevent PCFSoftShadowMap black grid self-shadow acne on thin AC-130 wing/fuselage panels
+            // High-altitude gunship never lands inside tight downtown shadow frustum -> saves 49.5k shadow tris/frame!
+            n.castShadow = false;
             n.receiveShadow = false;
             const mats = Array.isArray(n.material) ? n.material : [n.material];
             for (const m of mats) {
@@ -146,8 +164,15 @@ export function createAC130(scene) {
               if (!m.transparent) m.side = THREE.FrontSide;
               if (m.shadowSide !== undefined) m.shadowSide = THREE.FrontSide;
             }
+            if (!isUnderCtrl(n) && !Array.isArray(n.material) && n.material && n.geometry?.attributes?.position) {
+              const attrs = Object.keys(n.geometry.attributes).sort().join(',');
+              const hasIdx = Boolean(n.geometry.index);
+              const key = `${n.material.uuid}|${attrs}|${hasIdx}`;
+              let bucket = staticBuckets.get(key);
+              if (!bucket) { bucket = { mat: n.material, items: [] }; staticBuckets.set(key, bucket); }
+              bucket.items.push(n);
+            }
           }
-          const nm = n.name || '';
           if (nm.startsWith('CTRL_Prop_')) {
             ctrls.props.push(n);
             const disc = new THREE.Mesh(propBlurGeo, propBlurMat);
@@ -164,6 +189,37 @@ export function createAC130(scene) {
           else if (nm === 'CTRL_Cannon_105mm_Azimuth') ctrls.cannon105Az = n;
           else if (nm === 'CTRL_Cannon_105mm_Elevation') ctrls.cannon105El = n;
         });
+
+        // Merge static AC-130 airframe draw calls (~394 meshes -> ~25 merged batches!)
+        for (const bucket of staticBuckets.values()) {
+          if (bucket.items.length < 2) continue;
+          const geos = [];
+          try {
+            for (const m of bucket.items) {
+              const g = m.geometry.clone();
+              relMat.multiplyMatrices(invModel, m.matrixWorld);
+              g.applyMatrix4(relMat);
+              geos.push(g);
+            }
+            const merged = mergeGeometries(geos, false);
+            if (merged) {
+              const mergedMesh = new THREE.Mesh(merged, bucket.mat);
+              mergedMesh.castShadow = false;
+              mergedMesh.receiveShadow = false;
+              mergedMesh.matrixAutoUpdate = false;
+              mergedMesh.updateMatrix();
+              model.add(mergedMesh);
+              for (const m of bucket.items) {
+                if (m.parent) m.parent.remove(m);
+              }
+            }
+          } catch {
+            // Keep original unmerged meshes if any attribute mismatch occurs
+          } finally {
+            for (const g of geos) g.dispose();
+          }
+        }
+
         root.add(model);
         loaded = true;
         resetOnRunway();
@@ -218,13 +274,17 @@ export function createAC130(scene) {
   }
 
   function resetOnRunway() {
-    root.visible = true;
+    root.visible = false; // Hidden in Lobby / Entry screen; enabled during takeoff, transit & orbit!
     root.position.copy(rStart);
     applySmoothOrientation(runwayDir, 0, 0, 1, true);
     setGearRetract(0);
     orbitAngle = startOrbitAngle;
     smoothCamPos.copy(rStart).add(new THREE.Vector3(0, 0.65, 0));
     smoothCamLook.copy(rEnd);
+  }
+
+  function setVisible(v) {
+    root.visible = Boolean(v);
   }
 
   function updateStrobes(dt) {
@@ -345,6 +405,7 @@ export function createAC130(scene) {
     root,
     load,
     isLoaded: () => loaded,
+    setVisible,
     resetOnRunway,
     updateTakeoffAndTransit,
     updateOrbit,

@@ -117,6 +117,42 @@ export function createPhysicsFX(scene) {
   const tracerMatHeavy = new THREE.MeshBasicMaterial({ color: new THREE.Color(4.5, 3.4, 1.2), toneMapped: false });
   const tracerMatLight = new THREE.MeshBasicMaterial({ color: new THREE.Color(3.8, 1.9, 0.7), toneMapped: false });
 
+  // ===== GPU INSTANCED BATCHES for ALL persistent debris, rubble & craters =====
+  // Debris/rubble/craters are NEVER deleted during a match, so baking them into a handful of
+  // InstancedMeshes keeps draw calls constant (~15) no matter how many buildings collapse!
+  const BATCH_CAP = 2048;
+  const batches = new Map();
+  const _bObj = new THREE.Object3D();
+  function getBatch(geo, mat, receiveShadow = true) {
+    const key = geo.uuid + '|' + mat.uuid;
+    let im = batches.get(key);
+    if (!im) {
+      im = new THREE.InstancedMesh(geo, mat, BATCH_CAP);
+      im.count = 0;
+      im.frustumCulled = false;
+      im.receiveShadow = receiveShadow;
+      im.castShadow = false;
+      im.instanceMatrix.setUsage(THREE.DynamicDrawUsage);
+      scene.add(im);
+      batches.set(key, im);
+    }
+    return im;
+  }
+  function addInstanceMatrix(geo, mat, matrix, receiveShadow = true) {
+    const im = getBatch(geo, mat, receiveShadow);
+    if (im.count >= BATCH_CAP) return false;
+    im.setMatrixAt(im.count++, matrix);
+    im.instanceMatrix.needsUpdate = true;
+    return true;
+  }
+  function addInstance(geo, mat, px, py, pz, rx, ry, rz, sx, sy, sz, receiveShadow = true) {
+    _bObj.position.set(px, py, pz);
+    _bObj.rotation.set(rx, ry, rz);
+    _bObj.scale.set(sx, sy, sz);
+    _bObj.updateMatrix();
+    return addInstanceMatrix(geo, mat, _bObj.matrix, receiveShadow);
+  }
+
   function spawnMuzzleFlash(pos, heavy = false) {
     spawnSprite(
       pos,
@@ -164,9 +200,8 @@ export function createPhysicsFX(scene) {
     return fallbackY;
   }
 
-  // Ultra-lean persistent 3D rubble mound (8 sculpted pieces per building -> instant zero-lag collapse!)
+  // Ultra-lean persistent 3D rubble mound baked straight into GPU instanced batches (zero extra draw calls!)
   function spawnRubbleMound(cx, cz, hw, hd, fallbackFloorY, named = false) {
-    const g = new THREE.Group();
     const baseCount = named ? 3 : 2;
     const slabCount = named ? 3 : 2;
     const brickCount = named ? 4 : 3;
@@ -181,12 +216,7 @@ export function createPhysicsFX(scene) {
       const rx = hw * (0.34 + Math.random() * 0.42);
       const rz = hd * (0.34 + Math.random() * 0.42);
       const ry = (named ? 0.036 : 0.032) + Math.random() * (named ? 0.042 : 0.035);
-      const m = new THREE.Mesh(rubbleGeo, rubbleMats[i % 3]);
-      m.scale.set(rx, ry, rz);
-      m.position.set(px, gy + ry * 0.35, pz);
-      m.rotation.set((Math.random() - 0.5) * 0.32, Math.random() * 6, (Math.random() - 0.5) * 0.32);
-      m.receiveShadow = true;
-      g.add(m);
+      addInstance(rubbleGeo, rubbleMats[i % 3], px, gy + ry * 0.35, pz, (Math.random() - 0.5) * 0.32, Math.random() * 6, (Math.random() - 0.5) * 0.32, rx, ry, rz);
     }
 
     for (let i = 0; i < slabCount; i++) {
@@ -196,12 +226,7 @@ export function createPhysicsFX(scene) {
       const sx = 0.04 + Math.random() * Math.min(0.11, hw * 0.65);
       const sz = 0.036 + Math.random() * Math.min(0.10, hd * 0.65);
       const sy = 0.010 + Math.random() * 0.014;
-      const m = new THREE.Mesh(boxGeo, i % 3 === 0 ? matConcreteLight : matConcreteMid);
-      m.scale.set(sx, sy, sz);
-      m.position.set(px, gy + 0.014 + Math.random() * 0.026, pz);
-      m.rotation.set((Math.random() - 0.5) * 0.68, Math.random() * 6, (Math.random() - 0.5) * 0.68);
-      m.receiveShadow = true;
-      g.add(m);
+      addInstance(boxGeo, i % 3 === 0 ? matConcreteLight : matConcreteMid, px, gy + 0.014 + Math.random() * 0.026, pz, (Math.random() - 0.5) * 0.68, Math.random() * 6, (Math.random() - 0.5) * 0.68, sx, sy, sz);
     }
 
     for (let i = 0; i < brickCount; i++) {
@@ -209,12 +234,7 @@ export function createPhysicsFX(scene) {
       const pz = cz + (Math.random() - 0.5) * hd * 1.5;
       const gy = sampleY(px, pz);
       const s = 0.016 + Math.random() * 0.026;
-      const m = new THREE.Mesh(rubbleGeo, i % 2 === 0 ? matBrick : matTile);
-      m.scale.set(s * (0.8 + Math.random() * 0.5), s * 0.5, s * (0.8 + Math.random() * 0.5));
-      m.position.set(px, gy + s * 0.34, pz);
-      m.rotation.set(Math.random() * 3, Math.random() * 6, Math.random() * 3);
-      m.receiveShadow = true;
-      g.add(m);
+      addInstance(rubbleGeo, i % 2 === 0 ? matBrick : matTile, px, gy + s * 0.34, pz, Math.random() * 3, Math.random() * 6, Math.random() * 3, s * (0.8 + Math.random() * 0.5), s * 0.5, s * (0.8 + Math.random() * 0.5));
     }
 
     for (let i = 0; i < rebarCount; i++) {
@@ -222,17 +242,8 @@ export function createPhysicsFX(scene) {
       const pz = cz + (Math.random() - 0.5) * hd * 0.9;
       const gy = Math.max(fallbackFloorY, sampleY(px, pz));
       const len = 0.06 + Math.random() * 0.085;
-      const r = new THREE.Mesh(rebarGeo, matRebar);
-      r.scale.set(1, len, 1);
-      r.position.set(px, gy + len * 0.35, pz);
-      r.rotation.set((Math.random() - 0.5) * 1.25, Math.random() * 6, (Math.random() - 0.5) * 1.25);
-      g.add(r);
+      addInstance(rebarGeo, matRebar, px, gy + len * 0.35, pz, (Math.random() - 0.5) * 1.25, Math.random() * 6, (Math.random() - 0.5) * 1.25, 1, len, 1, false);
     }
-
-    // Freeze resting rubble transforms so CPU spends 0.00ms on persistent mounds!
-    g.traverse((c) => { c.updateMatrix(); c.matrixAutoUpdate = false; });
-    scene.add(g);
-    rubbleGroups.push(g);
   }
 
   function spawnSprite(pos, vel, tex, color, sizeStart, sizeEnd, life, opacity, additive = false, gravity = 0) {
@@ -260,15 +271,10 @@ export function createPhysicsFX(scene) {
     const gy = pos.y < 0.02 ? 0.0 : (floorFn(pos.x, pos.z) || pos.y);
     const isWater = pos.y < 0.015;
 
-    // Permanent scorch crater on solid ground only (NOT floating on the sea!)
+    // Permanent scorch crater on solid ground only (instanced -> constant draw calls!)
     if (!isWater) {
-      const cm = new THREE.Mesh(craterGeo, heavy ? craterMatHeavy : craterMatLight);
-      cm.position.set(pos.x, gy + 0.006, pos.z);
-      cm.scale.setScalar(radius * (heavy ? 0.65 : 0.42));
-      cm.updateMatrix();
-      cm.matrixAutoUpdate = false;
-      scene.add(cm);
-      craters.push(cm);
+      const cs = radius * (heavy ? 0.65 : 0.42);
+      addInstance(craterGeo, heavy ? craterMatHeavy : craterMatLight, pos.x, gy + 0.006, pos.z, 0, Math.random() * 6.28, 0, cs, 1, cs, false);
 
       const em = new THREE.Mesh(
         craterGeo,
@@ -358,13 +364,13 @@ export function createPhysicsFX(scene) {
         fireTex, new THREE.Color(3.2, 2.2, 0.9), 0.030, 0.008, 0.34 + Math.random() * 0.30, 0.96, true, 3.2
       );
     }
-    if (!thermalActive && !isWater) {
-      const chipCount = heavy ? 4 : 2;
+    if (!thermalActive && !isWater && heavy) {
+      const chipCount = 3;
       for (let i = 0; i < chipCount; i++) {
         spawnDebrisChunk(
           new THREE.Vector3(pos.x + (Math.random() - 0.5) * 0.04, gy + 0.03, pos.z + (Math.random() - 0.5) * 0.04),
-          new THREE.Vector3((Math.random() - 0.5) * (heavy ? 2.4 : 1.1), (heavy ? 1.4 : 0.65) + Math.random() * 0.8, (Math.random() - 0.5) * (heavy ? 2.4 : 1.1)),
-          new THREE.Vector3(heavy ? 0.022 : 0.012, heavy ? 0.016 : 0.010, heavy ? 0.020 : 0.012),
+          new THREE.Vector3((Math.random() - 0.5) * 2.4, 1.4 + Math.random() * 0.8, (Math.random() - 0.5) * 2.4),
+          new THREE.Vector3(0.022, 0.016, 0.020),
           i % 2 === 0 ? 0x3b3530 : 0x857d72,
           gy
         );
@@ -438,8 +444,8 @@ export function createPhysicsFX(scene) {
       }
     }
 
-    // Persistent rigid debris sampling exact terrain height -> ZERO floating debris!
-    for (let i = 0; i < debris.length; i++) {
+    // Persistent rigid debris sampling exact terrain height -> once at rest, baked into GPU instanced batch!
+    for (let i = debris.length - 1; i >= 0; i--) {
       const d = debris[i];
       if (d.sleeping) continue;
       d.vel.y -= 3.8 * dt;
@@ -459,7 +465,11 @@ export function createPhysicsFX(scene) {
         if (Math.abs(d.vel.y) < 0.04 && Math.hypot(d.vel.x, d.vel.z) < 0.04) {
           d.sleeping = true;
           d.mesh.updateMatrix();
-          d.mesh.matrixAutoUpdate = false; // Zero per-frame matrix overhead on resting debris!
+          d.mesh.matrixAutoUpdate = false;
+          if (addInstanceMatrix(d.mesh.geometry, d.mesh.material, d.mesh.matrix)) {
+            scene.remove(d.mesh);
+            debris.splice(i, 1);
+          }
         }
       }
     }
@@ -473,6 +483,7 @@ export function createPhysicsFX(scene) {
     while (shockwaves.length) { const s = shockwaves.pop(); scene.remove(s.mesh); s.mesh.material.dispose(); }
     while (tracers.length) { const t = tracers.pop(); scene.remove(t.mesh); }
     while (craters.length) { const c = craters.pop(); scene.remove(c); }
+    for (const im of batches.values()) { im.count = 0; im.instanceMatrix.needsUpdate = true; }
     while (hotEmbers.length) { const e = hotEmbers.pop(); scene.remove(e.mesh); e.mesh.material.dispose(); }
   }
 

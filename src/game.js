@@ -7,18 +7,18 @@ import { RenderPass } from 'three/addons/postprocessing/RenderPass.js';
 import { UnrealBloomPass } from 'three/addons/postprocessing/UnrealBloomPass.js';
 import { ShaderPass } from 'three/addons/postprocessing/ShaderPass.js';
 import { OutputPass } from 'three/addons/postprocessing/OutputPass.js';
-import { createSkyMaterial, createOceanMaterial, buildShoreMaskTexture } from '../shaders.js?v=13';
+import { createSkyMaterial, createOceanMaterial, buildShoreMaskTexture } from '../shaders.js?v=14';
 import { FLIRPostShader, createThermalManager } from './thermal.js?v=13';
 import { LOBBY, ARENA, PLAYER, MATCH, CHARACTER_OPTIONS, VISUAL_TUNING } from './config.js?v=2';
-import { createCharacterMesh } from './character.js?v=5';
-import { createPhysicsFX } from './physics.js?v=13';
-import { createAC130 } from './ac130.js?v=9';
-import { createArena } from './arena.js?v=27';
+import { createCharacterMesh } from './character.js?v=6';
+import { createPhysicsFX } from './physics.js?v=14';
+import { createAC130 } from './ac130.js?v=10';
+import { createArena } from './arena.js?v=28';
 import { createNetwork } from './network.js?v=10';
 import { sfx } from './audio.js?v=12';
 import { setGroundWetness } from './textures.js?v=4';
-import { createWaterfrontRealism } from './realism.js?v=4';
-import { buildIglaMesh, createFlareSalvoFX, createIglaMissileFX } from './igla.js?v=3';
+import { createWaterfrontRealism } from './realism.js?v=5';
+import { buildIglaMesh, createFlareSalvoFX, createIglaMissileFX } from './igla.js?v=4';
 
 // ===== DOM REFS =====
 const container = document.getElementById('canvas-container');
@@ -306,6 +306,7 @@ renderer.outputColorSpace = THREE.SRGBColorSpace;
 renderer.toneMapping = THREE.ACESFilmicToneMapping;
 renderer.toneMappingExposure = 0.96;
 renderer.shadowMap.enabled = true;
+renderer.shadowMap.autoUpdate = false; // Manually throttled -> eliminates redundant shadow renders & reflection thrashing!
 renderer.shadowMap.type = THREE.PCFSoftShadowMap;
 container.appendChild(renderer.domElement);
 
@@ -330,10 +331,11 @@ const renderTarget = new THREE.WebGLRenderTarget(window.innerWidth, window.inner
 });
 const composer = new EffectComposer(renderer, renderTarget);
 composer.addPass(new RenderPass(scene, camera));
-// Half-res bloom = 2x faster post-processing with identical soft cinematic glow!
-const bloomPass = new UnrealBloomPass(new THREE.Vector2(Math.floor(window.innerWidth / 2), Math.floor(window.innerHeight / 2)), 0.12, 0.36, 1.38);
+// 1/3-res bloom = crisp soft cinematic glow with ~2.2x faster post-processing fill rate!
+const bloomPass = new UnrealBloomPass(new THREE.Vector2(Math.max(1, Math.floor(window.innerWidth / 3)), Math.max(1, Math.floor(window.innerHeight / 3))), 0.12, 0.36, 1.38);
 composer.addPass(bloomPass);
 const flirPass = new ShaderPass(FLIRPostShader);
+flirPass.enabled = false; // Skipped completely in normal TV/ground views!
 composer.addPass(flirPass);
 composer.addPass(new OutputPass());
 
@@ -378,17 +380,23 @@ scene.add(oceanMesh);
 
 // Distant horizon comes directly from REAL Rize DEM/satellite terrain exported from Blender!
 
-// Real-time alpha-masked planar mirror reflection target for the Black Sea (512x288 HalfFloat, geometry above WATER_Y only!)
+// Reflection Layer 1: ONLY major coastal/horizon silhouettes render into water reflection!
+const REFL_LAYER = 1;
+const rzvMeshes = [];
+let _lastRzvVis = null;
+const lobbyMonumentGroup = new THREE.Group();
+scene.add(lobbyMonumentGroup);
+
 const reflTarget = new THREE.WebGLRenderTarget(512, 288, {
   type: THREE.HalfFloatType,
   minFilter: THREE.LinearFilter,
   magFilter: THREE.LinearFilter,
   depthBuffer: true,
 });
-const reflClipPlane = new THREE.Plane(new THREE.Vector3(0, 1, 0), -WATER_Y + 0.01);
 const reflClearColor = new THREE.Color(0x000000);
 const reflPrevClear = new THREE.Color();
 const reflCamera = new THREE.PerspectiveCamera();
+reflCamera.layers.set(REFL_LAYER);
 const reflLookDir = new THREE.Vector3();
 const reflLookPt = new THREE.Vector3();
 const reflMatrix = new THREE.Matrix4();
@@ -414,12 +422,12 @@ const iglaPickupGroup = new THREE.Group();
 const iglaPickupModel = buildIglaMesh(0.068);
 iglaPickupModel.rotation.set(0.18, 0, 0.25);
 iglaPickupGroup.add(iglaPickupModel);
-const iglaPickupLight = new THREE.PointLight('#facc15', 0.55, 0.28, 0);
-iglaPickupLight.position.y = 0.04;
-iglaPickupLight.userData._thermalSkip = true;
-iglaPickupGroup.add(iglaPickupLight);
 iglaPickupGroup.visible = false;
 scene.add(iglaPickupGroup);
+// Persistent light kept visible=true permanently (controlled via intensity -> zero shader recompilation!)
+const iglaPickupLight = new THREE.PointLight('#facc15', 0, 0.28, 0);
+iglaPickupLight.userData._thermalSkip = true;
+scene.add(iglaPickupLight);
 
 const iglaViewmodel = buildIglaMesh(0.085);
 iglaViewmodel.position.set(0.042, -0.028, -0.065);
@@ -625,7 +633,9 @@ for (const bx of [-4.28, -4.02, -3.78, -3.52]) {
   cap.position.y = 0.022;
   bGroup.add(base, post, cap);
   bGroup.position.set(bx, LOBBY.floorY, -20.08);
-  scene.add(bGroup);
+  bGroup.updateMatrix();
+  bGroup.matrixAutoUpdate = false;
+  lobbyMonumentGroup.add(bGroup);
 }
 
 // 3. Distant coastal harbor navigation beacons (emissive MeshStandardMaterial so ACES + Bloom react organically!)
@@ -936,7 +946,12 @@ const net = createNetwork({
       }
     }
     for (const [id, ch] of playerMeshes.entries()) {
-      if (!seen.has(id)) { scene.remove(ch.group); playerMeshes.delete(id); remoteTargets.delete(id); }
+      if (!seen.has(id)) {
+        scene.remove(ch.group);
+        if (ch.dispose) ch.dispose();
+        playerMeshes.delete(id);
+        remoteTargets.delete(id);
+      }
     }
 
     // Detect fresh eliminations for live Killfeed + audio confirm!
@@ -971,8 +986,11 @@ const net = createNetwork({
     if (st.weather && WEATHER_PRESETS[st.weather] && st.weather !== currentWeather) {
       applyWeather(st.weather);
     }
-    renderLobbyList();
-    updateHUD();
+    if (st.phase === 'LOBBY') {
+      const rosterKey = st.hostId + '|' + st.players.map((p) => p.id + p.nick + (p.appearance?.jacket || '')).join(',');
+      if (rosterKey !== _lastRosterKey) { _lastRosterKey = rosterKey; renderLobbyList(); }
+    }
+    if (phaseChanged) updateHUD();
   },
   onShot: (data) => {
     const wDef = MATCH.weapons[data.weapon];
@@ -1110,6 +1128,11 @@ function isMyRole(role) {
   return me && me.role === role;
 }
 
+let _lastRosterKey = '';
+let _lastHullHtml = '';
+let _lastGridHtml = '';
+let _lastSubsysHtml = '';
+
 function setThermalVisuals(mode) {
   const isThermal = mode === 'whitehot';
   thermalMgr.setEnabled(isThermal);
@@ -1120,6 +1143,7 @@ function setThermalVisuals(mode) {
   scene.fog.color.set(isThermal ? '#565d63' : wp.fogColor);
   scene.background.set(isThermal ? '#444a50' : wp.bgColor);
   if (isThermal) rainLines.visible = false;
+  flirPass.enabled = isThermal;
   flirPass.uniforms.uEnabled.value = isThermal ? 1.0 : 0.0;
   flirPass.uniforms.uInvert.value = 0.0; // Single crisp White-Hot FLIR only!
 
@@ -1144,8 +1168,10 @@ function handlePhaseTransition(phase) {
     document.body.classList.remove('gunner-active');
     if (document.pointerLockElement) document.exitPointerLock();
     arena.setActiveArea('lobby');
+    waterfront.setActiveZone('lobby');
     waterfront.resetProps();
     ac130.resetOnRunway();
+    ac130.setVisible(false);
     const myIdx = Math.max(0, gameState.players.findIndex((p) => p.id === gameState.myId));
     const sp = LOBBY.spawns[myIdx % LOBBY.spawns.length];
     myPos.set(sp.x, LOBBY.floorY, sp.z);
@@ -1172,6 +1198,7 @@ function handlePhaseTransition(phase) {
     lobbyHud.classList.add('hidden');
     roundEndModal.classList.add('hidden');
     arena.setActiveArea('arena');
+    waterfront.setActiveZone('transit');
     ac130.resetOnRunway();
 
     const gunner = isMyRole('gunner');
@@ -1188,6 +1215,8 @@ function handlePhaseTransition(phase) {
     myVelY = 0;
   } else if (phase === 'HIDE_AND_TAKEOFF') {
     roleBanner.classList.add('hidden');
+    waterfront.setActiveZone('transit');
+    ac130.setVisible(true);
     transitElapsed = 0; // Start smooth 60 FPS takeoff clock from 0!
     if (isMyRole('gunner')) {
       document.body.classList.add('gunner-active');
@@ -1204,6 +1233,8 @@ function handlePhaseTransition(phase) {
     updatePointerLockHint();
   } else if (phase === 'ACTIVE_COMBAT') {
     transitNotice.classList.add('hidden');
+    waterfront.setActiveZone('arena');
+    ac130.setVisible(true);
     if (isMyRole('gunner')) {
       document.body.classList.add('gunner-active');
       gunnerHud.classList.remove('hidden');
@@ -1395,7 +1426,7 @@ function updateHUD() {
     for (let i = 0; i < max; i++) {
       html += `<i class="hull-pip${i < hp ? ' on' : ''}${hp === 1 && i === 0 ? ' low' : ''}"></i>`;
     }
-    acHullRow.innerHTML = html;
+    if (html !== _lastHullHtml) { _lastHullHtml = html; acHullRow.innerHTML = html; }
   }
   wpn30Card.classList.toggle('active', activeWeapon === '30mm');
   wpn105Card.classList.toggle('active', activeWeapon === '105mm');
@@ -1423,7 +1454,8 @@ function updateHUD() {
     const row = Math.max(1, Math.min(4, Math.floor((gunnerAimPoint.z - ARENA.bounds.minZ) / Math.max(0.1, ARENA.bounds.maxZ - ARENA.bounds.minZ) * 4) + 1));
     const d3d = ac130.root.position.distanceTo(gunnerAimPoint);
     const tof = (d3d / MATCH.weapons[activeWeapon].projectileSpeed).toFixed(1);
-    if (flirGridEl) flirGridEl.innerHTML = `SEC ${col}${row}${lrfActive ? ' LRF' : ''} · <span id="flir-tof">TOF ${tof}s</span>`;
+    const gHtml = `SEC ${col}${row}${lrfActive ? ' LRF' : ''} · <span id="flir-tof">TOF ${tof}s</span>`;
+    if (flirGridEl && gHtml !== _lastGridHtml) { _lastGridHtml = gHtml; flirGridEl.innerHTML = gHtml; }
   }
   if (flirWindEl) {
     const kt = currentWeather === 'storm' ? 24 : (currentWeather === 'rain' ? 14 : (currentWeather === 'cloudy' ? 9 : 5));
@@ -1436,7 +1468,8 @@ function updateHUD() {
     const hCls = hp <= 1 ? 'crit' : (hp === 2 ? 'warn' : 'ok');
     const eCls = hp <= 1 ? 'warn' : 'ok';
     const oCls = thermalCooldown > 0 ? 'warn' : 'ok';
-    flirSubsysEl.innerHTML = `<span class="${hCls}">HYD</span> <span class="${eCls}">ENG</span> <span class="${oCls}">OPT</span>`;
+    const sHtml = `<span class="${hCls}">HYD</span> <span class="${eCls}">ENG</span> <span class="${oCls}">OPT</span>`;
+    if (sHtml !== _lastSubsysHtml) { _lastSubsysHtml = sHtml; flirSubsysEl.innerHTML = sHtml; }
   }
   if (heatBarFill) {
     heatBarFill.style.width = `${Math.round(barrelHeat * 100)}%`;
@@ -1475,27 +1508,66 @@ function checkReady() {
 
 gltfLoader.load(`./assets/rize_map.glb?v=11`, (gltf) => {
   const root = gltf.scene;
+  const maxAniso = Math.min(8, renderer.capabilities.getMaxAnisotropy());
   root.traverse((child) => {
     if (!child.isMesh) return;
     const bn = (child.name || '').replace(/\.?\d+$/, '');
     if (bn === 'Black_Sea') { child.visible = false; return; }
-    const isTerrain = bn.includes('Terrain') || bn.includes('Coastal_Fill');
-    child.castShadow = !isTerrain;
+
+    // Selective castShadow: ONLY local 3D structures cast shadows!
+    // Excludes 950k+ background tris (Rize_Trees, Rize_East_Trees, Rize_Buildings, Rize_Roads, RZV_*, INT_*, flat slabs)
+    const isFlatOrDistant =
+      bn.includes('Terrain') || bn.includes('Coastal_Fill') || bn.includes('Roads') ||
+      bn.includes('Slab') || bn.includes('Plaza') || bn.includes('Floor') ||
+      bn.includes('Carpet') || bn.includes('Paving') || bn.includes('Ramp') ||
+      bn.includes('Bed') || bn.includes('Seawall') || bn.includes('Breakwater') ||
+      bn.includes('Armor') || bn.startsWith('Rize_Trees') || bn.startsWith('Rize_East_Trees') ||
+      bn.startsWith('Rize_Buildings') || bn.startsWith('Rize_East_Buildings') ||
+      bn.startsWith('RZV_') || bn.startsWith('INT_');
+    const isLocalCaster =
+      !isFlatOrDistant && (
+        bn.startsWith('DTD_BLDG_') || bn.startsWith('CITY_BLDG_') ||
+        bn.startsWith('V3_') || bn.startsWith('V4_') || bn.startsWith('KUY_') ||
+        bn.startsWith('TeaTower_') || bn.startsWith('Kale_') ||
+        bn.startsWith('V2_Pl_Tree') || bn.startsWith('V2_Cypress') ||
+        (bn.startsWith('LOB_') && !bn.includes('Curb'))
+      );
+    child.castShadow = isLocalCaster;
     child.receiveShadow = true;
+
+    // Reflection Layer 1: ONLY major coastal/horizon silhouettes render into water reflection!
+    if (
+      bn.startsWith('Rize_Terrain') || bn.startsWith('Rize_East_Terrain') || bn.startsWith('Rize_Outer_Real_Terrain') ||
+      bn.startsWith('Rize_Buildings') || bn.startsWith('Rize_East_Buildings') ||
+      bn.startsWith('Rize_Trees') || bn.startsWith('Rize_East_Trees') ||
+      bn.startsWith('Rize_Seawall') || bn.startsWith('Rize_East_Seawall') ||
+      bn.startsWith('TeaTower_') || bn.startsWith('Kale_') || bn.startsWith('LOB_Terrace_Slab')
+    ) {
+      child.layers.enable(REFL_LAYER);
+    }
+
+    if (bn.startsWith('RZV_')) {
+      rzvMeshes.push(child);
+    }
+
     const mats = Array.isArray(child.material) ? child.material : [child.material];
     for (const m of mats) {
-      if (m?.map) m.map.anisotropy = Math.min(8, renderer.capabilities.getMaxAnisotropy());
+      if (m?.map) m.map.anisotropy = maxAniso;
       if (bn.includes('RZV_CL') || bn.includes('RZV_Thresh') || bn === 'Rize_Roads' || bn === 'Rize_East_OSM_Roads') m.side = THREE.DoubleSide;
     }
   });
-  arena.hideReplacedStaticBuildings(root, Math.min(8, renderer.capabilities.getMaxAnisotropy()));
+  arena.hideReplacedStaticBuildings(root, maxAniso);
   scene.add(root);
+  root.updateMatrixWorld(true);
+  // Freeze static GLB node matrices -> saves ~1,000 Matrix4 multiplies every frame!
+  root.traverse((obj) => { obj.matrixAutoUpdate = false; });
 
   const shoreMask = buildShoreMaskTexture(renderer, root, SHORE_BOUNDS, 512);
   if (shoreMask) {
     oceanMat.uniforms.uShoreMap.value = shoreMask.texture;
     oceanMat.uniforms.uHasShoreMap.value = 1.0;
   }
+  renderer.shadowMap.needsUpdate = true;
   mapLoaded = true; progressBar.style.width = acLoaded ? '95%' : '65%'; checkReady();
 });
 
@@ -1510,18 +1582,19 @@ ac130.load(() => { acLoaded = true; loaderStatus.textContent = 'AC-130J Ghostrid
   plinth.position.set(LOBBY.center.x, LOBBY.floorY + plinthH * 0.5, LOBBY.center.z);
   plinth.receiveShadow = true;
   plinth.castShadow = true;
-  scene.add(plinth);
+  plinth.updateMatrix();
+  plinth.matrixAutoUpdate = false;
+  lobbyMonumentGroup.add(plinth);
 
   const statueRimGeo = new THREE.TorusGeometry(0.056, 0.0025, 10, 36);
   statueRimGeo.rotateX(Math.PI / 2);
   const statueRim = new THREE.Mesh(statueRimGeo, new THREE.MeshStandardMaterial({ color: '#64748b', roughness: 0.45, metalness: 0.35 }));
   statueRim.position.set(LOBBY.center.x, LOBBY.floorY + plinthH, LOBBY.center.z);
-  scene.add(statueRim);
+  statueRim.updateMatrix();
+  statueRim.matrixAutoUpdate = false;
+  lobbyMonumentGroup.add(statueRim);
 
-  const statueLight = new THREE.PointLight('#fff1d6', 0.28, 0.42, 0);
-  statueLight.position.set(LOBBY.center.x, LOBBY.floorY + 0.09, LOBBY.center.z - 0.08);
-  statueLight.userData._thermalSkip = true;
-  scene.add(statueLight);
+  arena.addVirtualLight(LOBBY.center.x, LOBBY.floorY + 0.09, LOBBY.center.z - 0.08, '#fff1d6', 0.28, 0.42, 0.35);
 
   const fbxLoader = new FBXLoader();
   fbxLoader.load(
@@ -1529,7 +1602,8 @@ ac130.load(() => { acLoaded = true; loaderStatus.textContent = 'AC-130J Ghostrid
     (fbx) => {
       fbx.traverse((child) => {
         if (!child.isMesh) return;
-        child.castShadow = true;
+        const vCount = child.geometry?.attributes?.position?.count || 0;
+        child.castShadow = vCount <= 45000;
         child.receiveShadow = true;
         const mats = Array.isArray(child.material) ? child.material : [child.material];
         for (const m of mats) {
@@ -1552,7 +1626,9 @@ ac130.load(() => { acLoaded = true; loaderStatus.textContent = 'AC-130J Ghostrid
       fbx.position.x += LOBBY.center.x - scaledCenter.x;
       fbx.position.z += LOBBY.center.z - scaledCenter.z;
       fbx.position.y += (LOBBY.floorY + plinthH) - scaledBox.min.y;
-      scene.add(fbx);
+      fbx.updateMatrixWorld(true);
+      fbx.traverse((o) => { o.matrixAutoUpdate = false; });
+      lobbyMonumentGroup.add(fbx);
     },
     undefined,
     (err) => { console.warn('Hamsi ve Adam heykeli yüklenemedi:', err); }
@@ -1618,7 +1694,7 @@ const DEFAULT_GAME_PREFS = {
   quality: 'high',
   bloom: true,
   droplets: true,
-  showFps: false,
+  showFps: true,
 };
 const userPrefs = { ...DEFAULT_GAME_PREFS };
 try {
@@ -1630,10 +1706,14 @@ function saveUserPrefs() {
 }
 function applyGraphicsPrefs() {
   const q = userPrefs.quality;
-  const pr = gpuInfo.isCpu ? 0.80 : (q === 'low' ? 0.85 : (q === 'medium' ? Math.min(window.devicePixelRatio, 1.05) : Math.min(window.devicePixelRatio, 1.35)));
+  const pr = gpuInfo.isCpu ? 0.80 : (q === 'low' ? 0.80 : (q === 'medium' ? 1.0 : (q === 'ultra' ? Math.min(window.devicePixelRatio, 1.35) : Math.min(window.devicePixelRatio, 1.15))));
   renderer.setPixelRatio(pr);
+  const w = window.innerWidth, h = window.innerHeight;
+  renderer.setSize(w, h);
+  composer.setSize(w, h);
+  bloomPass.setSize(Math.max(1, Math.floor(w / 3)), Math.max(1, Math.floor(h / 3)));
   bloomPass.enabled = !gpuInfo.isCpu && Boolean(userPrefs.bloom) && q !== 'low';
-  if (skyMat?.uniforms?.uQuality) skyMat.uniforms.uQuality.value = (!gpuInfo.isCpu && q === 'high') ? 1.0 : 0.0;
+  if (skyMat?.uniforms?.uQuality) skyMat.uniforms.uQuality.value = (!gpuInfo.isCpu && (q === 'high' || q === 'ultra')) ? 1.0 : 0.0;
   if (fpsCounterEl) fpsCounterEl.classList.toggle('hidden', !userPrefs.showFps);
 }
 function syncAllSettingsUI() {
@@ -1646,7 +1726,7 @@ function syncAllSettingsUI() {
   if (optCompassEl) optCompassEl.checked = Boolean(userPrefs.compass);
   if (optQualityEl) {
     optQualityEl.value = userPrefs.quality;
-    if (optQualityVal) optQualityVal.textContent = userPrefs.quality === 'low' ? 'Düşük' : (userPrefs.quality === 'medium' ? 'Orta' : 'Yüksek');
+    if (optQualityVal) optQualityVal.textContent = userPrefs.quality === 'low' ? 'Düşük' : (userPrefs.quality === 'medium' ? 'Orta' : (userPrefs.quality === 'ultra' ? 'Ultra' : 'Yüksek'));
   }
   if (optBloomEl) optBloomEl.checked = Boolean(userPrefs.bloom);
   if (optDropletsEl) optDropletsEl.checked = Boolean(userPrefs.droplets);
@@ -2123,7 +2203,7 @@ window.addEventListener('resize', () => {
   const w = window.innerWidth, h = window.innerHeight;
   camera.aspect = w / h; camera.updateProjectionMatrix();
   renderer.setSize(w, h); composer.setSize(w, h);
-  bloomPass.setSize(Math.floor(w / 2), Math.floor(h / 2)); // preserve half-res speed!
+  bloomPass.setSize(Math.max(1, Math.floor(w / 3)), Math.max(1, Math.floor(h / 3))); // 1/3-res speed!
 });
 
 function isGunnerNowPhase() { return isMyRole('gunner'); }
@@ -2180,7 +2260,7 @@ function animate() {
 
   net.stepLocal(dt, arena, ac130);
   physics.update(dt);
-  arena.update(dt);
+  arena.update(dt, camera.position, thermalMgr.isActive());
   flareFX.update(dt);
   iglaMissiles.update(dt, ac130.root, flareFX, (p, n) => arena.raycastBuildingHit(p, n));
 
@@ -2196,6 +2276,10 @@ function animate() {
     const floorHere = arena.getFloorY(igWorld.x, igWorld.z, 'arena');
     iglaPickupGroup.position.set(igWorld.x, floorHere + 0.024 + Math.sin(orbitPreviewTime * 3.0) * 0.005, igWorld.z);
     iglaPickupGroup.rotation.y += dt * 1.1;
+    iglaPickupLight.position.set(igWorld.x, floorHere + 0.064, igWorld.z);
+    iglaPickupLight.intensity = thermalMgr.isActive() ? 0 : 0.55;
+  } else {
+    iglaPickupLight.intensity = 0;
   }
   if (missileWarnTimer > 0) missileWarnTimer = Math.max(0, missileWarnTimer - dt);
   if (missileWarnEl) missileWarnEl.classList.toggle('hidden', !(isGunnerNow && phase === 'ACTIVE_COMBAT' && (missileWarnTimer > 0 || iglaMissiles.hasIncoming())));
@@ -2444,7 +2528,8 @@ function animate() {
 
   // ===== CAMERA =====
   previewChar.group.visible = inEntryScreen;
-  entryFillLight.visible = inEntryScreen;
+  entryFillLight.intensity = inEntryScreen ? 0.72 : 0; // Intensity toggle -> ZERO shader recompilation!
+  lobbyMonumentGroup.visible = inEntryScreen || phase === 'LOBBY';
   if (meMesh) meMesh.group.visible = !inEntryScreen && (phase === 'LOBBY' || phase === 'ROUND_END' || (Boolean(meData?.alive) && !isGunnerNow));
   if (inEntryScreen) {
     // Live 3D Character Studio Turntable framed cleanly in the open RIGHT half of the screen!
@@ -2684,14 +2769,15 @@ function animate() {
     if (streakTimer <= 0 && streakBannerEl) streakBannerEl.classList.add('hidden');
   }
 
-  // Live FPS Counter, Lobby Clock, Rain Droplets & Tactical Compass
+  // Live FPS Counter & real frame render time (uses rawDt so 105mm hit-stop never skews FPS!)
   if (userPrefs.showFps && fpsCounterEl) {
-    fpsAccum += dt; fpsFrames++;
-    if (fpsAccum >= 0.45) {
+    fpsAccum += rawDt; fpsFrames++;
+    if (fpsAccum >= 0.40) {
       const fps = Math.round(fpsFrames / fpsAccum);
-      fpsCounterEl.textContent = `${fps} FPS`;
-      fpsCounterEl.classList.toggle('warn', fps < 45 && fps >= 28);
-      fpsCounterEl.classList.toggle('low', fps < 28);
+      const ms = (1000 / Math.max(1, fps)).toFixed(1);
+      fpsCounterEl.textContent = `${fps} FPS · ${ms}ms`;
+      fpsCounterEl.classList.toggle('warn', fps < 55 && fps >= 30);
+      fpsCounterEl.classList.toggle('low', fps < 30);
       fpsAccum = 0; fpsFrames = 0;
     }
   }
@@ -2792,10 +2878,9 @@ function animate() {
     }
   }
 
-  // Adaptive crisp shadow frustum + skip expensive 2048x2048 shadow pass during high-altitude gunner transit!
+  // Adaptive crisp shadow frustum + manual throttled shadow updates (zero redundant renders!)
   const isGunnerTransit = isGunnerNow && phase === 'HIDE_AND_TAKEOFF';
-  const wantShadow = !isGunnerTransit;
-  if (sunLight.castShadow !== wantShadow) sunLight.castShadow = wantShadow;
+  const wantShadow = !isGunnerTransit && !thermalMgr.isActive();
   const desiredSH = (phase === 'ACTIVE_COMBAT' && isGunnerNow) ? 4.8 : (isGunnerTransit ? 3.6 : 2.6);
   if (Math.abs(sunLight.shadow.camera.right - desiredSH) > 0.1) {
     sunLight.shadow.camera.left = -desiredSH;
@@ -2805,12 +2890,20 @@ function animate() {
     sunLight.shadow.camera.updateProjectionMatrix();
   }
   if (skyMat?.uniforms?.uQuality) {
-    const targetSkyQ = isGunnerTransit ? 0.0 : (userPrefs.quality === 'high' ? 1.0 : 0.0);
+    const targetSkyQ = (isGunnerTransit || gpuInfo.isCpu) ? 0.0 : ((userPrefs.quality === 'high' || userPrefs.quality === 'ultra') ? 1.0 : 0.0);
     if (skyMat.uniforms.uQuality.value !== targetSkyQ) skyMat.uniforms.uQuality.value = targetSkyQ;
+  }
+  // Cull 182 far Rize-Artvin Airport meshes when downtown or in lobby!
+  const wantRzv = camera.position.x > 35 || isGunnerTransit;
+  if (wantRzv !== _lastRzvVis && rzvMeshes.length > 0) {
+    _lastRzvVis = wantRzv;
+    for (let i = 0; i < rzvMeshes.length; i++) rzvMeshes[i].visible = wantRzv;
   }
   skyMesh.position.copy(camera.position);
   sunLight.target.position.copy(tmpFocus);
   sunLight.position.copy(tmpFocus).addScaledVector(sunDir, 18);
+  reflFrame++;
+  if (wantShadow && (reflFrame % 2 === 1)) renderer.shadowMap.needsUpdate = true;
 
   hudTimer += dt;
   if (hudTimer >= 0.1) { hudTimer = 0; updateHUD(); }
@@ -2839,19 +2932,19 @@ function animate() {
     drawRadar(dt);
   }
 
-  // Update real-time planar mirror reflection on the Black Sea every 2nd frame (skipped in thermal FLIR & ALL gunner aerial phases!)
-  reflFrame++;
+  // Zero-thrash planar mirror reflection on Layer 1 (NO shadowMap.enabled or clippingPlanes toggling!)
   const isGunnerAerial = isGunnerNow && (phase === 'ACTIVE_COMBAT' || phase === 'HIDE_AND_TAKEOFF');
   if (oceanMat.uniforms.uFastOcean) {
     oceanMat.uniforms.uFastOcean.value = isGunnerAerial ? 1.0 : 0.0;
   }
-  const wantRefl = !thermalMgr.isActive() && !isGunnerAerial && camera.position.y > WATER_Y + 0.02;
+  const nearWaterView = inEntryScreen || phase === 'LOBBY' || myPos.z < -15.35;
+  const wantRefl = !thermalMgr.isActive() && !isGunnerAerial && nearWaterView && camera.position.y > WATER_Y + 0.02;
   oceanMat.uniforms.uHasReflMap.value = wantRefl ? 1.0 : 0.0;
-  if (wantRefl && (reflFrame % 2 === 0)) {
+  if (wantRefl && (reflFrame % 4 === 0)) {
     reflCamera.fov = camera.fov;
     reflCamera.aspect = camera.aspect;
-    reflCamera.near = camera.near;
-    reflCamera.far = camera.far;
+    reflCamera.near = 0.25;
+    reflCamera.far = 420;
     reflCamera.updateProjectionMatrix();
 
     reflCamera.position.set(camera.position.x, 2 * WATER_Y - camera.position.y, camera.position.z);
@@ -2869,22 +2962,11 @@ function animate() {
     oceanMat.uniforms.uReflMatrix.value.copy(reflMatrix);
 
     const prevRT = renderer.getRenderTarget();
-    const prevShadow = renderer.shadowMap.enabled;
-    const prevSkyVis = skyMesh.visible;
     const prevBg = scene.background;
-    const prevClips = renderer.clippingPlanes;
     const prevAlpha = renderer.getClearAlpha();
     renderer.getClearColor(reflPrevClear);
 
-    // Render ONLY 3D geometry above WATER_Y with alpha=0 transparent sky!
-    // Guarantees ZERO dark-blue rectangular border box AND 3x faster reflection pass!
-    const prevRainVis = rainLines.visible;
-    oceanMesh.visible = false;
-    skyMesh.visible = false;
-    rainLines.visible = false;
     scene.background = null;
-    renderer.shadowMap.enabled = false;
-    renderer.clippingPlanes = [reflClipPlane];
     renderer.setRenderTarget(reflTarget);
     renderer.setClearColor(reflClearColor, 0.0);
     renderer.clear();
@@ -2892,15 +2974,15 @@ function animate() {
 
     renderer.setRenderTarget(prevRT);
     renderer.setClearColor(reflPrevClear, prevAlpha);
-    renderer.clippingPlanes = prevClips;
-    renderer.shadowMap.enabled = prevShadow;
     scene.background = prevBg;
-    skyMesh.visible = prevSkyVis;
-    rainLines.visible = prevRainVis;
-    oceanMesh.visible = true;
   }
 
-  composer.render();
+  // Bypass EffectComposer + HalfFloat OutputPass when neither Bloom nor FLIR is active!
+  if (bloomPass.enabled || flirPass.enabled) {
+    composer.render();
+  } else {
+    renderer.render(scene, camera);
+  }
 }
 
 function drawRadar(dt) {

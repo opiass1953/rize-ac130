@@ -43,26 +43,64 @@ export function createArena(scene, physics) {
   const floorCache = new Map();
   let nextId = 1;
 
-  // Use decay=0 on this 0.01 BU/m scale map so PointLights NEVER cause 1/r^2 white flashbang blowout
-  // when players stand close to interior walls, desks, or ceilings!
-  const interiorLights = [];
+  // 4-Light Persistent Pool (replaces 19+ PointLights -> 5x cheaper PBR pixel shader & zero shader recompilation!)
+  const virtualLights = [];
+  const POOL_SIZE = 4;
+  const lightPool = [];
+  for (let i = 0; i < POOL_SIZE; i++) {
+    const pl = new THREE.PointLight('#ffe4b5', 0, 0.5, 0);
+    pl.position.set(0, -100, 0);
+    pl.visible = true;
+    root.add(pl);
+    lightPool.push(pl);
+  }
+  let currentNightBoost = 0;
+  let currentArea = 'lobby';
+  let arenaUpdateTick = 0;
+  const interiorEntries = [];
+
   function addInteriorLight(x, y, z, color = '#ffdfb0', intensity = 0.45, dist = 0.48, nightMul = 0.65) {
-    const l = new THREE.PointLight(color, intensity, dist, 0);
-    l.position.set(x, y, z);
-    l.userData._baseIntensity = intensity;
-    l.userData._baseDist = dist;
-    l.userData._nightMul = nightMul;
-    root.add(l);
-    interiorLights.push(l);
+    virtualLights.push({
+      x, y, z,
+      color: new THREE.Color(color),
+      baseIntensity: intensity,
+      dist,
+      nightMul,
+    });
+  }
+
+  function updateLightPool(focusPos, thermalOn = false) {
+    if (thermalOn || !focusPos) {
+      for (let i = 0; i < POOL_SIZE; i++) lightPool[i].intensity = 0;
+      return;
+    }
+    const candidates = [];
+    for (let i = 0; i < virtualLights.length; i++) {
+      const v = virtualLights[i];
+      const dx = v.x - focusPos.x;
+      const dy = v.y - focusPos.y;
+      const dz = v.z - focusPos.z;
+      const d2 = dx * dx + dy * dy + dz * dz;
+      const maxR = v.dist * 3.8;
+      if (d2 <= maxR * maxR) candidates.push({ v, d2 });
+    }
+    candidates.sort((a, b) => a.d2 - b.d2);
+    for (let i = 0; i < POOL_SIZE; i++) {
+      const pl = lightPool[i];
+      if (i < candidates.length) {
+        const v = candidates[i].v;
+        pl.position.set(v.x, v.y, v.z);
+        pl.color.copy(v.color);
+        pl.intensity = v.baseIntensity * (1.0 + currentNightBoost * v.nightMul);
+        pl.distance = v.dist * (1.0 + currentNightBoost * 0.25);
+      } else {
+        pl.intensity = 0;
+      }
+    }
   }
 
   function setNightBoost(boost = 0) {
-    for (const l of interiorLights) {
-      const mul = 1.0 + boost * (l.userData._nightMul ?? 0.65);
-      const dMul = 1.0 + boost * 0.25;
-      l.intensity = l.userData._baseIntensity * mul;
-      l.distance = l.userData._baseDist * dMul;
-    }
+    currentNightBoost = boost;
   }
 
   const mq = ARENA.mosque;
@@ -358,14 +396,105 @@ export function createArena(scene, physics) {
     return obj.name || '';
   }
 
+  // Pre-baked O(1) 160x160 Arena height grid -> ZERO runtime JS raycasts against 375k triangles!
+  const GX0 = ARENA.bounds.minX - 0.35;
+  const GX1 = ARENA.bounds.maxX + 0.35;
+  const GZ0 = ARENA.bounds.minZ - 0.35;
+  const GZ1 = ARENA.bounds.maxZ + 0.35;
+  const GW = 160;
+  const GH = 160;
+  const floorGrid = new Float32Array(GW * GH);
+  let floorGridReady = false;
+
+  function bakeArenaFloorGrid() {
+    const BW = 32, BH = 32;
+    const buckets = Array.from({ length: BW * BH }, () => []);
+    const spanX = GX1 - GX0, spanZ = GZ1 - GZ0;
+    const invBX = BW / spanX, invBZ = BH / spanZ;
+    const va = new THREE.Vector3(), vb = new THREE.Vector3(), vc = new THREE.Vector3();
+
+    for (const mesh of groundMeshes) {
+      const geo = mesh.geometry;
+      if (!geo?.attributes?.position) continue;
+      const pos = geo.attributes.position;
+      const idx = geo.index;
+      const matW = mesh.matrixWorld;
+      const triCount = idx ? Math.floor(idx.count / 3) : Math.floor(pos.count / 3);
+      for (let t = 0; t < triCount; t++) {
+        const i0 = idx ? idx.getX(t * 3) : t * 3;
+        const i1 = idx ? idx.getX(t * 3 + 1) : t * 3 + 1;
+        const i2 = idx ? idx.getX(t * 3 + 2) : t * 3 + 2;
+        va.fromBufferAttribute(pos, i0).applyMatrix4(matW);
+        vb.fromBufferAttribute(pos, i1).applyMatrix4(matW);
+        vc.fromBufferAttribute(pos, i2).applyMatrix4(matW);
+
+        const maxX = Math.max(va.x, vb.x, vc.x), minX = Math.min(va.x, vb.x, vc.x);
+        const maxZ = Math.max(va.z, vb.z, vc.z), minZ = Math.min(va.z, vb.z, vc.z);
+        if (maxX < GX0 || minX > GX1 || maxZ < GZ0 || minZ > GZ1) continue;
+        const maxY = Math.max(va.y, vb.y, vc.y), minY = Math.min(va.y, vb.y, vc.y);
+        if (maxY < 0.02 || minY > 0.26) continue;
+
+        const tri = [va.x, va.y, va.z, vb.x, vb.y, vb.z, vc.x, vc.y, vc.z];
+        const bx0 = Math.max(0, Math.min(BW - 1, Math.floor((minX - GX0) * invBX)));
+        const bx1 = Math.max(0, Math.min(BW - 1, Math.floor((maxX - GX0) * invBX)));
+        const bz0 = Math.max(0, Math.min(BH - 1, Math.floor((minZ - GZ0) * invBZ)));
+        const bz1 = Math.max(0, Math.min(BH - 1, Math.floor((maxZ - GZ0) * invBZ)));
+        for (let bz = bz0; bz <= bz1; bz++) {
+          for (let bx = bx0; bx <= bx1; bx++) {
+            buckets[bz * BW + bx].push(tri);
+          }
+        }
+      }
+    }
+
+    const dxCell = spanX / (GW - 1), dzCell = spanZ / (GH - 1);
+    for (let iz = 0; iz < GH; iz++) {
+      const gz = GZ0 + iz * dzCell;
+      const bz = Math.max(0, Math.min(BH - 1, Math.floor((gz - GZ0) * invBZ)));
+      for (let ix = 0; ix < GW; ix++) {
+        const gx = GX0 + ix * dxCell;
+        const bx = Math.max(0, Math.min(BW - 1, Math.floor((gx - GX0) * invBX)));
+        const list = buckets[bz * BW + bx];
+        let bestY = -1;
+        for (let k = 0; k < list.length; k++) {
+          const tr = list[k];
+          const ax = tr[0], ay = tr[1], az = tr[2];
+          const bxv = tr[3], byv = tr[4], bzv = tr[5];
+          const cxv = tr[6], cyv = tr[7], czv = tr[8];
+          const v0x = cxv - ax, v0z = czv - az;
+          const v1x = bxv - ax, v1z = bzv - az;
+          const v2x = gx - ax, v2z = gz - az;
+          const dot00 = v0x * v0x + v0z * v0z;
+          const dot01 = v0x * v1x + v0z * v1z;
+          const dot02 = v0x * v2x + v0z * v2z;
+          const dot11 = v1x * v1x + v1z * v1z;
+          const dot12 = v1x * v2x + v1z * v2z;
+          const denom = dot00 * dot11 - dot01 * dot01;
+          if (Math.abs(denom) < 1e-10) continue;
+          const inv = 1 / denom;
+          const u = (dot11 * dot02 - dot01 * dot12) * inv;
+          const v = (dot00 * dot12 - dot01 * dot02) * inv;
+          if (u >= -1e-4 && v >= -1e-4 && u + v <= 1.0001) {
+            const y = ay + u * (cyv - ay) + v * (byv - ay);
+            if (y >= 0.03 && y <= 0.245 && y > bestY) bestY = y;
+          }
+        }
+        floorGrid[iz * GW + ix] = bestY > 0 ? bestY : (gx > -4.60 ? ARENA.parkFloorY : ARENA.floorY);
+      }
+    }
+    floorGridReady = true;
+  }
+
   function registerGroundMeshes(mapRoot) {
     groundMeshes.length = 0;
     floorCache.clear();
+    mapRoot.updateMatrixWorld(true);
     mapRoot.traverse((obj) => {
       if (!obj.isMesh) return;
       const n = obj.name || '';
+      if (n.startsWith('Rize_East_') || n.startsWith('Rize_Outer_')) return;
       if (
-        (n.includes('Terrain') && !n.includes('Outer')) || n.includes('Coastal_Fill') || n.includes('Roads') ||
+        n.includes('Terrain') || n.includes('Coastal_Fill') || n.includes('Roads') ||
         n.includes('PlazaSlab') || n.includes('Park_Plaza') || n.includes('Park_Brk') ||
         n.includes('CayhanFloor') || n.includes('Mosque_Base') || n.includes('MosqueStep') ||
         n.includes('Rest_Base') || n.includes('ExtraToki_Pod') || n.includes('LOB_Terrace_Slab') ||
@@ -375,6 +504,7 @@ export function createArena(scene, physics) {
         groundMeshes.push(obj);
       }
     });
+    bakeArenaFloorGrid();
   }
 
   // Bind ALL real Blender buildings — including MULTI-MATERIAL Group primitives (`DTD_BLDG_*` & `CITY_BLDG_*`)!
@@ -413,7 +543,6 @@ export function createArena(scene, physics) {
               entries: [],
             };
           }
-          if (obj.material && !Array.isArray(obj.material)) obj.material = obj.material.clone();
           const tMat = Array.isArray(obj.material) ? obj.material[0] : obj.material;
           trees[tKey].entries.push({
             mesh: obj,
@@ -421,6 +550,8 @@ export function createArena(scene, physics) {
             origQuat: obj.quaternion.clone(),
             origScale: obj.scale.clone(),
             origColor: tMat?.color ? tMat.color.clone() : new THREE.Color('#2f6e34'),
+            origSharedMat: obj.material,
+            _matCloned: false,
             worldCenter: tc.clone(),
           });
         }
@@ -489,9 +620,7 @@ export function createArena(scene, physics) {
         }
       }
 
-      if (obj.material && !Array.isArray(obj.material)) {
-        obj.material = obj.material.clone();
-      }
+      // Lazy copy-on-write material cloning: keep shared materials until damaged or cutaway-toggled!
       const mat = Array.isArray(obj.material) ? obj.material[0] : obj.material;
       const origColor = mat?.color ? mat.color.clone() : new THREE.Color('#a0998d');
 
@@ -533,10 +662,14 @@ export function createArena(scene, physics) {
         isRoof,
         isInterior,
         origColor,
+        origSharedMat: obj.material,
+        _matCloned: false,
+        inCutawayZone: false,
         debrisColor: origColor.getHex(),
       };
       destructibles.push(entry);
       destructibleById.set(id, entry);
+      if (isInterior) interiorEntries.push(entry);
       if (bKey) buildings[bKey].entries.push(entry);
       liftMosqueInterior(entry);
       // Register ALL non-enterable real plaza/city walls + angled Kuyumcular Sokağı facades as pixel-accurate raycast blockers!
@@ -559,11 +692,26 @@ export function createArena(scene, physics) {
     interiorZones.length = 0;
     for (const key of ['mosque', 'restaurant', 'cayhane', 'toki', 'ziraat', 'belediye', 'pafuli', 'altinzade']) {
       const b = buildings[key];
+      const zMeshes = b.entries.filter((e) => !e.isInterior && !e.isFloor);
+      for (const e of zMeshes) {
+        if (!e._matCloned && !Array.isArray(e.mesh.material) && e.mesh.material) {
+          e.mesh.material = e.mesh.material.clone();
+          e.origSharedMat = e.mesh.material;
+          e._matCloned = true;
+        }
+        e.inCutawayZone = true;
+      }
       interiorZones.push({
         id: b.id, cx: b.cx, cz: b.cz, hw: b.hw, hd: b.hd,
-        meshes: b.entries.filter((e) => !e.isInterior && !e.isFloor),
+        meshes: zMeshes,
       });
     }
+  }
+
+  function ensureUniqueMaterial(e) {
+    if (e._matCloned || Array.isArray(e.mesh.material) || !e.mesh.material) return;
+    e.mesh.material = e.mesh.material.clone();
+    e._matCloned = true;
   }
 
   function hideReplacedStaticBuildings(mapRoot, maxAniso = 8) {
@@ -585,6 +733,7 @@ export function createArena(scene, physics) {
       const m = new THREE.Mesh(new THREE.PlaneGeometry(wl.sx, height), wallMat.clone());
       m.position.set(...wl.pos);
       m.rotation.y = wl.rot;
+      m.visible = false; // invisible until the boundary pulse fires (no wasted transparent draws!)
       g.add(m);
     }
     scene.add(g);
@@ -596,14 +745,26 @@ export function createArena(scene, physics) {
   let lobbyPulse = 0, arenaPulse = 0;
 
   function setActiveArea(area) {
+    currentArea = area;
     lobbyWallVis.visible = area === 'lobby';
     arenaWallVis.visible = area === 'arena';
   }
   setActiveArea('lobby');
 
-  // TRUE RAYCAST ground snapping -> ZERO floating characters anywhere on the map!
+  // O(1) pre-baked bilinear height lookup (ZERO runtime raycasts against 375k triangles!)
   function getFloorY(x, z, area = 'arena') {
     if (area === 'lobby') return LOBBY.floorY;
+    if (floorGridReady && x >= GX0 && x <= GX1 && z >= GZ0 && z <= GZ1) {
+      const fx = ((x - GX0) / (GX1 - GX0)) * (GW - 1);
+      const fz = ((z - GZ0) / (GZ1 - GZ0)) * (GH - 1);
+      const ix = Math.min(GW - 2, Math.max(0, fx | 0));
+      const iz = Math.min(GH - 2, Math.max(0, fz | 0));
+      const tx = fx - ix, tz = fz - iz;
+      const r0 = iz * GW + ix, r1 = r0 + GW;
+      const y0 = floorGrid[r0] + (floorGrid[r0 + 1] - floorGrid[r0]) * tx;
+      const y1 = floorGrid[r1] + (floorGrid[r1 + 1] - floorGrid[r1]) * tx;
+      return y0 + (y1 - y0) * tz;
+    }
     const ck = `${Math.round(x * 50)}_${Math.round(z * 50)}`;
     if (floorCache.size > 2048) floorCache.clear();
     if (floorCache.has(ck)) return floorCache.get(ck);
@@ -615,13 +776,11 @@ export function createArena(scene, physics) {
       groundRay.far = 1.25;
       const hits = groundRay.intersectObjects(groundMeshes, false);
       if (hits.length > 0) {
-        // Pick the highest reasonable walkable ground/interior surface below 0.26
         for (const h of hits) {
           if (h.point.y >= 0.03 && h.point.y <= 0.24) { y = h.point.y; break; }
         }
       }
     }
-    if (floorCache.size > 4000) floorCache.clear();
     floorCache.set(ck, y);
     return y;
   }
@@ -633,6 +792,8 @@ export function createArena(scene, physics) {
       const near = !isGunner && !b.collapsed && !b.collapsing &&
         Math.abs(playerPos.x - zone.cx) < (zone.hw + 0.08) &&
         Math.abs(playerPos.z - zone.cz) < (zone.hd + 0.08);
+      if (zone._near === near) continue; // only touch materials when state actually changes
+      zone._near = near;
       for (const e of zone.meshes) {
         if (!e.intact) continue;
         const m = Array.isArray(e.mesh.material) ? e.mesh.material[0] : e.mesh.material;
@@ -864,6 +1025,7 @@ export function createArena(scene, physics) {
     }
 
     for (const e of b.entries) {
+      ensureUniqueMaterial(e);
       const m = Array.isArray(e.mesh.material) ? e.mesh.material[0] : e.mesh.material;
       if (m) {
         m.transparent = false; m.opacity = 1.0; m.depthWrite = true;
@@ -942,6 +1104,7 @@ export function createArena(scene, physics) {
       const dmgRatio = 1 - b.hp / b.maxHp;
       for (const e of b.entries) {
         if (!e.intact) continue;
+        ensureUniqueMaterial(e);
         const mat = Array.isArray(e.mesh.material) ? e.mesh.material[0] : e.mesh.material;
         const origTarget = e.mesh.userData?._origMat;
         const dmgMat = Array.isArray(origTarget) ? origTarget[0] : (origTarget || mat);
@@ -1041,11 +1204,18 @@ export function createArena(scene, physics) {
   }
 
   function resetArena() {
+    for (const zone of interiorZones) zone._near = undefined;
     for (const e of destructibles) {
       e.intact = true; e.hp = e.maxHp; e.mesh.visible = true;
       e.mesh.position.copy(e.origPos);
       e.mesh.quaternion.copy(e.origQuat);
       e.mesh.scale.copy(e.origScale);
+      e.mesh.updateMatrix();
+      e.mesh.matrixWorldNeedsUpdate = true;
+      if (e._matCloned && !e.inCutawayZone) {
+        e.mesh.material = e.origSharedMat;
+        e._matCloned = false;
+      }
       const mat = Array.isArray(e.mesh.material) ? e.mesh.material[0] : e.mesh.material;
       if (mat && !mat.userData?._isThermal) { if (mat.color) mat.color.copy(e.origColor); mat.transparent = false; mat.opacity = 1.0; mat.depthWrite = true; }
     }
@@ -1063,8 +1233,9 @@ export function createArena(scene, physics) {
         te.mesh.position.copy(te.origPos);
         te.mesh.quaternion.copy(te.origQuat);
         te.mesh.scale.copy(te.origScale);
-        const m = Array.isArray(te.mesh.material) ? te.mesh.material[0] : te.mesh.material;
-        if (m?.color && !m.userData?._isThermal) m.color.copy(te.origColor);
+        te.mesh.updateMatrix();
+        te.mesh.matrixWorldNeedsUpdate = true;
+        if (te._matCloned) { te.mesh.material = te.origSharedMat; te._matCloned = false; }
       }
     }
   }
@@ -1072,9 +1243,18 @@ export function createArena(scene, physics) {
   const tmpQuatTilt = new THREE.Quaternion();
   const tmpEulerJitter = new THREE.Euler();
 
-  function update(dt) {
-    if (lobbyPulse > 0) { lobbyPulse = Math.max(0, lobbyPulse - dt * 0.85); lobbyWallVis.children.forEach((m) => (m.material.opacity = lobbyPulse)); }
-    if (arenaPulse > 0) { arenaPulse = Math.max(0, arenaPulse - dt * 0.85); arenaWallVis.children.forEach((m) => (m.material.opacity = arenaPulse)); }
+  function update(dt, focusPos = null, thermalOn = false) {
+    arenaUpdateTick++;
+    if (arenaUpdateTick % 3 === 0) updateLightPool(focusPos, thermalOn);
+    if (arenaUpdateTick % 4 === 0) {
+      for (let i = 0; i < interiorEntries.length; i++) {
+        const e = interiorEntries[i];
+        const b = e.buildingId ? buildings[e.buildingId] : null;
+        e.mesh.visible = e.intact && currentArea === 'arena' && (!b || b.collapsing || b.collapsed || (focusPos && Math.abs(focusPos.x - b.cx) < b.hw + 0.95 && Math.abs(focusPos.z - b.cz) < b.hd + 0.95));
+      }
+    }
+    if (lobbyPulse > 0) { lobbyPulse = Math.max(0, lobbyPulse - dt * 0.85); lobbyWallVis.children.forEach((m) => { m.material.opacity = lobbyPulse; m.visible = lobbyPulse > 0.002; }); }
+    if (arenaPulse > 0) { arenaPulse = Math.max(0, arenaPulse - dt * 0.85); arenaWallVis.children.forEach((m) => { m.material.opacity = arenaPulse; m.visible = arenaPulse > 0.002; }); }
 
     // Smoothly swing hinged doors!
     for (const dr of doors) {
@@ -1111,6 +1291,8 @@ export function createArena(scene, physics) {
         tmpEulerJitter.set(e.rubbleTilt * easeIn, e.rubbleYaw * easeIn, 0);
         tmpQuatTilt.setFromEuler(tmpEulerJitter);
         e.mesh.quaternion.copy(e.origQuat).multiply(tmpQuatTilt);
+        e.mesh.updateMatrix();
+        e.mesh.matrixWorldNeedsUpdate = true;
       }
 
       if (t >= 1) { b.collapsing = false; b.collapsed = true; }
@@ -1127,6 +1309,8 @@ export function createArena(scene, physics) {
         te.mesh.scale.set(te.origScale.x, te.origScale.y * THREE.MathUtils.lerp(1.0, 0.35, ease), te.origScale.z);
         tmpQuatTilt.setFromAxisAngle(tr.fallAxis, ease * 1.42);
         te.mesh.quaternion.copy(te.origQuat).multiply(tmpQuatTilt);
+        te.mesh.updateMatrix();
+        te.mesh.matrixWorldNeedsUpdate = true;
       }
       if (tr.fallProgress >= 1) { tr.falling = false; tr.fallen = true; }
     }
@@ -1156,6 +1340,7 @@ export function createArena(scene, physics) {
     raycastBuildingHit, hasClearSkyLOS,
     getNearestDoorPrompt, toggleNearestDoor, openNearestDoor, setDoorState,
     setNightBoost,
+    addVirtualLight: addInteriorLight,
     getBuildingStates, isInsideBuilding, applyBlast, destroyByIds, resetArena, update,
   };
 }

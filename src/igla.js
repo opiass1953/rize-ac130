@@ -362,7 +362,7 @@ export function createIglaMissileFX(scene, physics) {
         const step = m.speed * dt;
         if (d <= Math.max(0.45, step) || m.age > 3.6) {
           m.resolved = true;
-          physics.spawnExplosion(_tgt.clone(), true);
+          physics.spawnExplosion(_tgt.clone(), 0.55, true);
           m.mesh.visible = false;
           if (m.onResolve) m.onResolve({ hit: !m.decoyed, decoyed: m.decoyed, blocked: false, pos: _tgt.clone() });
         } else {
@@ -373,7 +373,7 @@ export function createIglaMissileFX(scene, physics) {
           if (hitWall) {
             m.resolved = true;
             m.mesh.position.copy(hitWall);
-            physics.spawnExplosion(hitWall.clone(), true);
+            physics.spawnExplosion(hitWall.clone(), 0.45, true);
             m.mesh.visible = false;
             if (m.onResolve) m.onResolve({ hit: false, decoyed: false, blocked: true, pos: hitWall.clone() });
           } else {

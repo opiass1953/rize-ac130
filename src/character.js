@@ -36,6 +36,16 @@ function createNameSprite(nick, color = '#ffffff') {
   return { sprite, canvas, ctx, tex };
 }
 
+function disposeObject3D(obj) {
+  obj.traverse((c) => {
+    if (c.isMesh) {
+      if (c.geometry) c.geometry.dispose();
+      if (Array.isArray(c.material)) c.material.forEach((m) => m?.dispose());
+      else if (c.material) c.material.dispose();
+    }
+  });
+}
+
 export function createCharacterMesh(nick, appearance = {}) {
   const skinCol = appearance.skin || '#e0b088';
   const jacketCol = appearance.jacket || '#2563eb';
@@ -87,7 +97,6 @@ export function createCharacterMesh(nick, appearance = {}) {
   const collar = new THREE.Mesh(new THREE.TorusGeometry(0.10, 0.028, 8, 16), jacketMat);
   collar.rotation.x = Math.PI / 2;
   collar.position.y = 1.375;
-  collar.castShadow = true;
   torsoGroup.add(collar);
 
   const zipper = new THREE.Mesh(new THREE.BoxGeometry(0.018, 0.42, 0.016), buckleMat);
@@ -108,7 +117,6 @@ export function createCharacterMesh(nick, appearance = {}) {
   const shCapGeo = new THREE.SphereGeometry(0.095, 10, 8);
   const shL = new THREE.Mesh(shCapGeo, jacketMat);
   shL.position.set(-0.23, 1.30, 0);
-  shL.castShadow = true;
   const shR = shL.clone();
   shR.position.x = 0.23;
   torsoGroup.add(shL, shR);
@@ -116,7 +124,6 @@ export function createCharacterMesh(nick, appearance = {}) {
   // ===== REALISTIC NECK & SCULPTED HEAD (Rounded skull, jaw, ears, nose, brows, eyes & mouth) =====
   const neck = new THREE.Mesh(new THREE.CylinderGeometry(0.072, 0.082, 0.12, 12), skinMat);
   neck.position.y = 1.40;
-  neck.castShadow = true;
   bodyRoot.add(neck);
 
   const headPivot = new THREE.Group();
@@ -194,7 +201,6 @@ export function createCharacterMesh(nick, appearance = {}) {
     shoe.rotation.x = Math.PI / 2;
     shoe.scale.set(1.0, 1.0, 0.72);
     shoe.position.set(0, -0.70, -0.045);
-    shoe.castShadow = true;
 
     const sole = new THREE.Mesh(shoeSoleGeo, soleMat);
     sole.position.set(0, -0.742, -0.042);
@@ -222,7 +228,6 @@ export function createCharacterMesh(nick, appearance = {}) {
     const hand = new THREE.Mesh(handGeo, skinMat);
     hand.scale.set(0.92, 1.15, 0.78);
     hand.position.y = -0.555;
-    hand.castShadow = true;
     arm.add(armMesh, cuff, hand);
     return arm;
   }
@@ -230,25 +235,21 @@ export function createCharacterMesh(nick, appearance = {}) {
   const armR = buildArm(1);
   bodyRoot.add(armL, armR);
 
-  // Thermal signature beacon (only shown when player views through AC-130 FLIR!)
-  const thermalMat = new THREE.MeshBasicMaterial({
-    color: '#ffffff',
-    transparent: true,
-    opacity: 0.92,
-    depthTest: true,
-  });
-  const thermalBox = new THREE.Mesh(new THREE.CapsuleGeometry(0.012, 0.024, 4, 8), thermalMat);
-  thermalBox.position.y = PLAYER.height * 0.5;
-  thermalBox.visible = false;
-  group.add(thermalBox);
-
   // Floating nick sprite
   const label = createNameSprite(nick || 'Oyuncu');
   label.sprite.position.set(0, PLAYER.height + 0.026, 0);
   group.add(label.sprite);
 
+  function clearGroup(g) {
+    while (g.children.length) {
+      const ch = g.children[0];
+      g.remove(ch);
+      disposeObject3D(ch);
+    }
+  }
+
   function applyHat(type) {
-    while (hatGroup.children.length) hatGroup.remove(hatGroup.children[0]);
+    clearGroup(hatGroup);
     if (type === 'bere') {
       const mat = new THREE.MeshStandardMaterial({ color: '#1b4332', roughness: 0.95 });
       const cap = new THREE.Mesh(new THREE.SphereGeometry(0.156, 14, 10, 0, Math.PI * 2, 0, Math.PI * 0.58), mat);
@@ -299,7 +300,7 @@ export function createCharacterMesh(nick, appearance = {}) {
   }
 
   function applyHair(style) {
-    while (hairGroup.children.length) hairGroup.remove(hairGroup.children[0]);
+    clearGroup(hairGroup);
     if (style === 'bald') return;
     if (style === 'short') {
       const cap = new THREE.Mesh(new THREE.SphereGeometry(0.156, 14, 10, 0, Math.PI * 2, 0, Math.PI * 0.56), hairMat);
@@ -323,7 +324,7 @@ export function createCharacterMesh(nick, appearance = {}) {
   }
 
   function applyBeard(type) {
-    while (beardGroup.children.length) beardGroup.remove(beardGroup.children[0]);
+    clearGroup(beardGroup);
     if (type === 'mustache') {
       const m = new THREE.Mesh(new THREE.CapsuleGeometry(0.016, 0.095, 4, 8), hairMat);
       m.rotation.z = Math.PI / 2;
@@ -341,7 +342,7 @@ export function createCharacterMesh(nick, appearance = {}) {
   }
 
   function applyBackpack(type) {
-    while (packGroup.children.length) packGroup.remove(packGroup.children[0]);
+    clearGroup(packGroup);
     if (type === 'bag') {
       const mat = new THREE.MeshStandardMaterial({ color: '#475569', roughness: 0.85 });
       const b = new THREE.Mesh(new THREE.CapsuleGeometry(0.125, 0.22, 6, 10), mat);
@@ -374,16 +375,38 @@ export function createCharacterMesh(nick, appearance = {}) {
   applyHat(hat);
   applyBackpack(backpack);
 
+  let curHairStyle = hairStyle;
+  let curBeard = beard;
+  let curHat = hat;
+  let curBackpack = backpack;
+  let lastAppSig = [skinCol, jacketCol, pantsCol, shoeCol, hairCol, hairStyle, beard, hat, backpack].join('|');
+
   function setAppearance(app) {
+    if (!app) return;
+    const sig = [app.skin, app.jacket, app.pants, app.shoes, app.hairColor, app.hairStyle, app.beard, app.hat, app.backpack].join('|');
+    if (sig === lastAppSig) return; // Zero allocations / zero geometry rebuilds when unchanged!
+    lastAppSig = sig;
     if (app.skin) skinMat.color.set(app.skin);
     if (app.jacket) jacketMat.color.set(app.jacket);
     if (app.pants) pantsMat.color.set(app.pants);
     if (app.shoes) shoeMat.color.set(app.shoes);
     if (app.hairColor) hairMat.color.set(app.hairColor);
-    if (app.hairStyle !== undefined) applyHair(app.hairStyle);
-    if (app.beard !== undefined) applyBeard(app.beard);
-    if (app.hat !== undefined) applyHat(app.hat);
-    if (app.backpack !== undefined) applyBackpack(app.backpack);
+    if (app.hairStyle !== undefined && app.hairStyle !== curHairStyle) {
+      curHairStyle = app.hairStyle;
+      applyHair(curHairStyle);
+    }
+    if (app.beard !== undefined && app.beard !== curBeard) {
+      curBeard = app.beard;
+      applyBeard(curBeard);
+    }
+    if (app.hat !== undefined && app.hat !== curHat) {
+      curHat = app.hat;
+      applyHat(curHat);
+    }
+    if (app.backpack !== undefined && app.backpack !== curBackpack) {
+      curBackpack = app.backpack;
+      applyBackpack(curBackpack);
+    }
   }
 
   function setNick(newNick) {
@@ -423,21 +446,17 @@ export function createCharacterMesh(nick, appearance = {}) {
     headPivot.rotation.x = THREE.MathUtils.clamp(-lookPitch * 0.85, -0.75, 0.85);
   }
 
-  function setThermalMode(mode) {
-    if (mode === 'off') {
-      thermalBox.visible = false;
-      label.sprite.visible = true;
-    } else {
-      thermalBox.visible = true;
-      thermalMat.color.set(mode === 'whitehot' ? '#fffbe6' : '#05080f');
-      label.sprite.visible = false;
-    }
-  }
-
   function setAlive(alive) {
     bodyRoot.visible = alive;
     label.sprite.visible = alive;
-    if (!alive) thermalBox.visible = false;
+  }
+
+  function dispose() {
+    disposeObject3D(bodyRoot);
+    if (label.sprite?.material) {
+      if (label.sprite.material.map) label.sprite.material.map.dispose();
+      label.sprite.material.dispose();
+    }
   }
 
   return {
@@ -447,7 +466,8 @@ export function createCharacterMesh(nick, appearance = {}) {
     setAppearance,
     setNick,
     updateAnim,
-    setThermalMode,
+    setThermalMode: () => {},
     setAlive,
+    dispose,
   };
 }

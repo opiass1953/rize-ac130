@@ -195,8 +195,8 @@ const ATMOSPHERE_GLSL = /* glsl */ `
     return smoothstep(0.56, 0.84, streak) * 0.30;
   }
 
-  // Fast cloud sample for cohesive ocean reflections
-  vec3 sampleFastClouds(vec3 dir, vec3 sunDir, float coverage, float time, float overcast, float night, vec3 baseSky) {
+  // Fast cloud sample for cohesive ocean reflections (1-tap when far, 2-tap sun-shadow when close)
+  vec3 sampleFastClouds(vec3 dir, vec3 sunDir, float coverage, float time, float overcast, float night, vec3 baseSky, bool singleTap) {
     if (dir.y <= 0.02 || coverage < 0.02) return baseSky;
     vec3 s = normalize(sunDir);
     float dusk = smoothstep(0.46, 0.06, clamp(s.y, -0.05, 1.0)) * (1.0 - night);
@@ -205,8 +205,11 @@ const ATMOSPHERE_GLSL = /* glsl */ `
     float d = cloudDensity(p, 0.45, coverage, time, false);
     if (d < 0.01) return baseSky;
 
-    float dSun = cloudDensity(p + s * 380.0, 0.64, coverage, time, false);
-    float lit = exp(-dSun * 2.5);
+    float lit = 1.0 - d * 0.48;
+    if (!singleTap) {
+      float dSun = cloudDensity(p + s * 380.0, 0.64, coverage, time, false);
+      lit = exp(-dSun * 2.5);
+    }
     float cosTheta = dot(dir, s);
     float silver = hgPhase(cosTheta, 0.68) * 0.55;
 
@@ -467,60 +470,49 @@ export function createOceanMaterial(skyUniforms, shoreBounds) {
 
       ${ATMOSPHERE_GLSL}
 
-      // Multi-octave rotated Gerstner swells + organic domain-warped ripples & capillary shimmer
-      float gerstnerOctave(vec2 p, vec2 dir, float freq, float speed, float amp, float steep, float t) {
-        float phase = dot(p, dir) * freq + t * speed;
-        float s = sin(phase);
-        // Subtle sharpened crest / broad trough profile matching Black Sea chop
-        float shaped = s + steep * 0.28 * (s * s - 0.5);
-        return shaped * amp;
-      }
-
-      float oceanHeight(vec2 p, float t, float midFade, float detailFade) {
-        // Broad rotated Karadeniz swells (always active in full-quality mode)
-        float h = gerstnerOctave(p, vec2(0.86, 0.51), 0.24, 1.05, 0.42, 0.72, t);
-        h += gerstnerOctave(p, vec2(-0.55, 0.83), 0.37, 1.32, 0.28, 0.65, t);
-        h += gerstnerOctave(p, vec2(0.32, -0.95), 0.68, 1.65, 0.16, 0.55, t);
-
-        // Secondary rotated swell + medium domain-warped chop fading smoothly toward dist = 380
-        if (midFade > 0.01) {
-          h += gerstnerOctave(p, vec2(-0.91, -0.41), 1.08, 1.98, 0.095, 0.48, t) * midFade;
-          float n1 = noise2(p * 0.28 + vec2(t * 0.32, -t * 0.19));
-          h += (n1 - 0.5) * 0.58 * midFade;
-        }
-
-        // Fine sunlit capillary micro-ripples up close
-        if (detailFade > 0.01) {
-          float n2 = noise2(p * 0.66 + vec2(-t * 0.44, t * 0.37));
-          float n3 = noise2(p * 1.92 + vec2(t * 0.88, t * 0.54));
-          h += ((n2 - 0.5) * 0.32 + (n3 - 0.5) * 0.18) * detailFade;
-        }
-        return h * uWaveScale;
-      }
-
+      // Fast analytical gradient of 3 rotated Gerstner swells + 1-2 crisp noise2 ripple terms
       vec3 oceanNormal(vec2 p, float t, float dist) {
-        float amp = mix(0.145, 0.06, smoothstep(80.0, 620.0, dist));
+        // Exact analytical derivatives of the 3 rotated Karadeniz Gerstner swells
+        // h_i = amp * (sin(ph) + steep * 0.28 * (sin(ph)^2 - 0.5))
+        // dh_i/dph = amp * cos(ph) * (1.0 + steep * 0.56 * sin(ph))
+        float ph1 = dot(p, vec2(0.86, 0.51)) * 0.24 + t * 1.05;
+        float s1 = sin(ph1);
+        float c1 = cos(ph1) * 0.1008 * (1.0 + 0.4032 * s1);
+
+        float ph2 = dot(p, vec2(-0.55, 0.83)) * 0.37 + t * 1.32;
+        float s2 = sin(ph2);
+        float c2 = cos(ph2) * 0.1036 * (1.0 + 0.3640 * s2);
+
+        float ph3 = dot(p, vec2(0.32, -0.95)) * 0.68 + t * 1.65;
+        float s3 = sin(ph3);
+        float c3 = cos(ph3) * 0.1088 * (1.0 + 0.3080 * s3);
+
+        float dhx = c1 * 0.86 - c2 * 0.55 + c3 * 0.32;
+        float dhz = c1 * 0.51 + c2 * 0.83 - c3 * 0.95;
+
         if (uFastOcean > 0.5) {
-          // Fast analytical swell normal + 1 coarse ripple sample (low quality / CPU GPU mode only)
-          float w1 = cos(dot(p, vec2(0.86, 0.51)) * 0.24 + t * 1.05) * 0.1008;
-          float w2 = cos(dot(p, vec2(-0.55, 0.83)) * 0.37 + t * 1.32) * 0.1036;
-          float w3 = cos(dot(p, vec2(0.32, -0.95)) * 0.68 + t * 1.65) * 0.1088;
           float n1 = (noise2(p * 0.24 + vec2(t * 0.30, -t * 0.18)) - 0.5) * 0.22;
-          float dhx = (w1 * 0.86 - w2 * 0.55 + w3 * 0.32 + n1) * uWaveScale;
-          float dhz = (w1 * 0.51 + w2 * 0.83 - w3 * 0.95 - n1 * 0.7) * uWaveScale;
+          dhx = (dhx + n1) * uWaveScale;
+          dhz = (dhz - n1 * 0.7) * uWaveScale;
           float fastAmp = mix(0.11, 0.055, smoothstep(70.0, 620.0, dist));
           return normalize(vec3(-dhx * fastAmp, 1.0, -dhz * fastAmp));
         }
 
-        // Full multi-octave rotated Gerstner + micro-ripple normal smoothly fading out to dist = 380.0
-        float midFade = 1.0 - smoothstep(140.0, 380.0, dist);
-        float detailFade = 1.0 - smoothstep(55.0, 380.0, dist);
-        float eps = mix(0.12, 0.52, smoothstep(20.0, 380.0, dist));
-        float invEpsAmp = amp / eps;
-        float hC = oceanHeight(p, t, midFade, detailFade);
-        float hX = oceanHeight(p + vec2(eps, 0.0), t, midFade, detailFade);
-        float hZ = oceanHeight(p + vec2(0.0, eps), t, midFade, detailFade);
-        return normalize(vec3((hC - hX) * invEpsAmp, 1.0, (hC - hZ) * invEpsAmp));
+        // Crisp dual-band ripple terms fading smoothly out to dist = 380.0 (no 3x oceanHeight calls!)
+        float detailFade = 1.0 - smoothstep(65.0, 380.0, dist);
+        float r1 = noise2(p * 0.34 + vec2(t * 0.32, -t * 0.19)) - 0.5;
+        dhx += r1 * 0.36;
+        dhz -= r1 * 0.29;
+        if (detailFade > 0.02) {
+          float r2 = noise2(p * 1.32 + vec2(-t * 0.62, t * 0.48)) - 0.5;
+          float r2Scale = 0.44 * detailFade;
+          dhx += r2 * r2Scale * 0.78;
+          dhz += r2 * r2Scale * 0.92;
+        }
+        dhx *= uWaveScale;
+        dhz *= uWaveScale;
+        float amp = mix(0.145, 0.06, smoothstep(80.0, 620.0, dist));
+        return normalize(vec3(-dhx * amp, 1.0, -dhz * amp));
       }
 
       void main() {
@@ -593,11 +585,11 @@ export function createOceanMaterial(skyUniforms, shoreBounds) {
         vec3 sssCol = mix(vec3(0.018, 0.28, 0.29), vec3(0.24, 0.21, 0.12), dusk);
         waterBody += sssCol * (sssFactor * 0.36 + sssSide) * (1.0 - uOvercast * 0.75) * (1.0 - uNight * 0.85);
 
-        // Reflect the real Rayleigh/Mie sky + volumetric clouds out to dist < 520.0
+        // Reflect the real Rayleigh/Mie sky + volumetric clouds (gated for 60 FPS)
         vec3 reflSky = computeAtmosphere(R, L, uOvercast, uNight);
-        if (uFastOcean < 0.5 && dist < 520.0) {
-          float cloudFadeDist = 1.0 - smoothstep(380.0, 520.0, dist);
-          vec3 cloudRefl = sampleFastClouds(R, L, uCoverage, uTime, uOvercast, uNight, reflSky);
+        if (uFastOcean < 0.5 && dist < 220.0 && fogAmt < 0.80) {
+          float cloudFadeDist = 1.0 - smoothstep(140.0, 220.0, dist);
+          vec3 cloudRefl = sampleFastClouds(R, L, uCoverage, uTime, uOvercast, uNight, reflSky, dist > 120.0);
           reflSky = mix(reflSky, cloudRefl, cloudFadeDist);
         }
 

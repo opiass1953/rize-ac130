@@ -338,10 +338,11 @@ kbd {
 }
 
 .fps-counter {
-  position: fixed; top: 10px; left: 12px; z-index: 65; pointer-events: none;
-  padding: 3px 9px; border-radius: 6px;
+  position: fixed; top: auto; left: auto; bottom: 16px; right: 112px; z-index: 65; pointer-events: none;
+  height: 40px; padding: 0 11px; border-radius: 10px;
+  display: inline-flex; align-items: center; justify-content: center;
   background: rgba(6, 12, 18, 0.78); border: 1px solid var(--border);
-  font-family: var(--mono); font-size: 0.70rem; font-weight: 700;
+  font-family: var(--mono); font-size: 0.72rem; font-weight: 700;
   color: #4ade80; font-variant-numeric: tabular-nums; letter-spacing: 0.04em;
 }
 .fps-counter.warn { color: #fbbf24; border-color: rgba(245, 158, 11, 0.45); }
@@ -1287,5 +1288,6 @@ body.is-mobile #pointer-lock-hint { display: none !important; }
   body.is-mobile .flir-hint { display: none; }
   body.is-mobile .mute-btn { bottom: 12px; right: 12px; width: 36px; height: 36px; }
   body.is-mobile .settings-btn { bottom: 12px; right: 54px; width: 36px; height: 36px; }
+  body.is-mobile .fps-counter { bottom: 12px; right: 98px; height: 36px; padding: 0 9px; font-size: 0.68rem; }
   body.is-mobile .interact-prompt { bottom: 196px; font-size: 0.76rem; }
 }

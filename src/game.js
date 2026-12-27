@@ -7,7 +7,7 @@ import { RenderPass } from 'three/addons/postprocessing/RenderPass.js';
 import { UnrealBloomPass } from 'three/addons/postprocessing/UnrealBloomPass.js';
 import { ShaderPass } from 'three/addons/postprocessing/ShaderPass.js';
 import { OutputPass } from 'three/addons/postprocessing/OutputPass.js';
-import { createSkyMaterial, createOceanMaterial, buildShoreMaskTexture } from '../shaders.js?v=15';
+import { createSkyMaterial, createOceanMaterial, buildShoreMaskTexture } from '../shaders.js?v=16';
 import { FLIRPostShader, createThermalManager } from './thermal.js?v=13';
 import { LOBBY, ARENA, PLAYER, MATCH, CHARACTER_OPTIONS, VISUAL_TUNING } from './config.js?v=2';
 import { createCharacterMesh } from './character.js?v=6';

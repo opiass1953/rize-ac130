@@ -512,9 +512,25 @@ for (let i = 0; i < lobbyMoteCount; i++) {
 }
 const lobbyMoteGeo = new THREE.BufferGeometry();
 lobbyMoteGeo.setAttribute('position', new THREE.BufferAttribute(lobbyMotePos, 3));
+const lobbyMoteTex = (() => {
+  const c = document.createElement('canvas'); c.width = 64; c.height = 64;
+  const ctx = c.getContext('2d');
+  const gr = ctx.createRadialGradient(32, 32, 2, 32, 32, 30);
+  gr.addColorStop(0.0, 'rgba(255, 244, 210, 0.95)');
+  gr.addColorStop(0.45, 'rgba(255, 224, 155, 0.45)');
+  gr.addColorStop(1.0, 'rgba(255, 220, 140, 0.0)');
+  ctx.fillStyle = gr; ctx.fillRect(0, 0, 64, 64);
+  const tex = new THREE.CanvasTexture(c);
+  tex.colorSpace = THREE.SRGBColorSpace;
+  return tex;
+})();
 const lobbyMotes = new THREE.Points(
   lobbyMoteGeo,
-  new THREE.PointsMaterial({ color: '#ffe8b8', size: 0.0085, transparent: true, opacity: 0.52, depthWrite: false })
+  new THREE.PointsMaterial({
+    color: '#ffe8b8', size: 0.014, map: lobbyMoteTex,
+    transparent: true, opacity: 0.62, depthWrite: false,
+    blending: THREE.AdditiveBlending,
+  })
 );
 lobbyMotes.userData._thermalSkip = true;
 scene.add(lobbyMotes);

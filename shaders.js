@@ -286,7 +286,7 @@ export function createSkyMaterial() {
 
           // Cap max ray distance for crisp horizon fade without wasting steps
           float rayLen = min(tMax - tMin, 9000.0);
-          int steps = uQuality > 0.5 ? 12 : 8;
+          int steps = uQuality > 0.5 ? 10 : 5;
           float dt = rayLen / float(steps);
 
           // Tiny jitter to eliminate banding
@@ -310,7 +310,7 @@ export function createSkyMaterial() {
           vec3 accLight = vec3(0.0);
           float transmittance = 1.0;
 
-          int lightSteps = uQuality > 0.5 ? 3 : 2;
+          int lightSteps = uQuality > 0.5 ? 2 : 1;
           for (int i = 0; i < 16; i++) {
             if (i >= steps || transmittance < 0.03) break;
             vec3 pos = dir * t;
@@ -393,6 +393,7 @@ export function createOceanMaterial(skyUniforms, shoreBounds) {
       uReflMap: { value: null },
       uHasReflMap: { value: 0.0 },
       uReflMatrix: { value: new THREE.Matrix4() },
+      uFastOcean: { value: 0.0 },
     },
     vertexShader: /* glsl */ `
       uniform float uTime;
@@ -444,6 +445,7 @@ export function createOceanMaterial(skyUniforms, shoreBounds) {
       uniform sampler2D uReflMap;
       uniform float uHasReflMap;
       uniform mat4 uReflMatrix;
+      uniform float uFastOcean;
 
       varying vec3 vWorldPos;
       varying float vCrest;
@@ -460,14 +462,13 @@ export function createOceanMaterial(skyUniforms, shoreBounds) {
 
         // Medium chop (domain-warped slightly with noise2)
         float n1 = noise2(p * 0.28 + vec2(t * 0.32, -t * 0.19));
-        float n2 = noise2(p * 0.62 + vec2(-t * 0.44, t * 0.37));
-        h += (n1 - 0.5) * 0.58 + (n2 - 0.5) * 0.32 * detailFade;
+        h += (n1 - 0.5) * 0.58;
 
         // Fine sunlit capillary shimmer up close
         if (detailFade > 0.05) {
+          float n2 = noise2(p * 0.62 + vec2(-t * 0.44, t * 0.37));
           float n3 = noise2(p * 1.85 + vec2(t * 0.88, t * 0.54));
-          float n4 = noise2(p * 3.70 + vec2(-t * 1.25, t * 0.92));
-          h += ((n3 - 0.5) * 0.16 + (n4 - 0.5) * 0.09) * detailFade;
+          h += ((n2 - 0.5) * 0.30 + (n3 - 0.5) * 0.16) * detailFade;
         }
         return h * uWaveScale;
       }
@@ -530,9 +531,11 @@ export function createOceanMaterial(skyUniforms, shoreBounds) {
         vec3 sssCol = mix(vec3(0.02, 0.24, 0.26), vec3(0.20, 0.18, 0.12), dusk);
         waterBody += sssCol * sssFactor * 0.30 * (1.0 - uOvercast * 0.75) * (1.0 - uNight * 0.85);
 
-        // Reflect the real Rayleigh/Mie sky + drifting volumetric clouds
+        // Reflect the real Rayleigh/Mie sky (+ volumetric clouds when close / not in fast aerial transit!)
         vec3 reflSky = computeAtmosphere(R, L, uOvercast, uNight);
-        reflSky = sampleFastClouds(R, L, uCoverage, uTime, uOvercast, uNight, reflSky);
+        if (uFastOcean < 0.5 && dist < 240.0) {
+          reflSky = sampleFastClouds(R, L, uCoverage, uTime, uOvercast, uNight, reflSky);
+        }
 
         // Seamless exact FogExp2 factor matching scene.fog so reflections & ocean melt cleanly into horizon/fog!
         float effFogDens = max(uFogDensity, mix(0.0014, 0.0032, uOvercast));
@@ -592,7 +595,7 @@ export function createOceanMaterial(skyUniforms, shoreBounds) {
         }
 
         // Subtle open-sea whitecaps when wind/waves are stronger
-        if (uWaveScale > 0.85) {
+        if (uWaveScale > 0.85 && uFastOcean < 0.5 && dist < 190.0) {
           float capNoise = fbm2(p * 0.55 + vec2(uTime * 0.35, uTime * 0.14));
           float cap = smoothstep(0.78, 0.94, vCrest * 0.62 + capNoise * 0.58) * (uWaveScale - 0.75) * 0.42;
           cap *= (1.0 - smoothstep(100.0, 420.0, dist));

@@ -7,7 +7,7 @@ import { RenderPass } from 'three/addons/postprocessing/RenderPass.js';
 import { UnrealBloomPass } from 'three/addons/postprocessing/UnrealBloomPass.js';
 import { ShaderPass } from 'three/addons/postprocessing/ShaderPass.js';
 import { OutputPass } from 'three/addons/postprocessing/OutputPass.js';
-import { createSkyMaterial, createOceanMaterial, buildShoreMaskTexture } from '../shaders.js?v=12';
+import { createSkyMaterial, createOceanMaterial, buildShoreMaskTexture } from '../shaders.js?v=13';
 import { FLIRPostShader, createThermalManager } from './thermal.js?v=13';
 import { LOBBY, ARENA, PLAYER, MATCH, CHARACTER_OPTIONS, VISUAL_TUNING } from './config.js?v=2';
 import { createCharacterMesh } from './character.js?v=5';
@@ -2824,6 +2824,9 @@ function animate() {
   // Update real-time planar mirror reflection on the Black Sea every 2nd frame (skipped in thermal FLIR & ALL gunner aerial phases!)
   reflFrame++;
   const isGunnerAerial = isGunnerNow && (phase === 'ACTIVE_COMBAT' || phase === 'HIDE_AND_TAKEOFF');
+  if (oceanMat.uniforms.uFastOcean) {
+    oceanMat.uniforms.uFastOcean.value = isGunnerAerial ? 1.0 : 0.0;
+  }
   const wantRefl = !thermalMgr.isActive() && !isGunnerAerial && camera.position.y > WATER_Y + 0.02;
   oceanMat.uniforms.uHasReflMap.value = wantRefl ? 1.0 : 0.0;
   if (wantRefl && (reflFrame % 2 === 0)) {
